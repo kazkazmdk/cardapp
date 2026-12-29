@@ -40,10 +40,18 @@ async function copy(db, target, recover = false) {
     try {
       saved.exec("PRAGMA journal_mode=DELETE");
       validate(saved);
-      if (recover)
-        saved.exec(
-          "BEGIN; DELETE FROM sessions; DELETE FROM mail_codes; UPDATE staff SET invitation=NULL; COMMIT;",
+      if (recover) {
+        // Older snapshots predate staff invitations and email verification.
+        const hasTable = saved.prepare(
+          "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?",
         );
+        saved.exec("BEGIN; DELETE FROM sessions;");
+        if (hasTable.get("mail_codes")) saved.exec("DELETE FROM mail_codes");
+        if (hasTable.get("staff"))
+          saved.exec("UPDATE staff SET invitation=NULL");
+        saved.exec("COMMIT");
+        validate(saved);
+      }
     } finally {
       saved.close();
     }

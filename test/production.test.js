@@ -97,7 +97,18 @@ test("Sauvegarde WAL à chaud, rotation ciblée et restauration sans écrasement
     recovered.prepare("PRAGMA integrity_check").get().integrity_check,
     "ok",
   );
+  recovered.exec(
+    "DROP INDEX staff_sessions; DROP INDEX staff_events; ALTER TABLE sessions DROP COLUMN employee; ALTER TABLE events DROP COLUMN employee; DROP TABLE mail_codes; DROP TABLE staff",
+  );
   recovered.close();
+  const legacy = join(dir, "legacy.sqlite");
+  await restore(target, legacy);
+  const migrated = open(legacy);
+  assert.equal(
+    migrated.prepare("SELECT count(*) n FROM events").get().n,
+    count,
+  );
+  migrated.close();
 });
 test("Le proxy authentifié impose l’adresse client pour les limites de requêtes", async (t) => {
   const app = createApp(":memory:");
