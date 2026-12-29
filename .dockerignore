@@ -1,0 +1,16 @@
+**
+!package.json
+!package-lock.json
+!server.js
+!server/
+!server/**
+!public/
+!public/**
+!scripts/
+!scripts/storage.js
+!scripts/preflight.js
+**/.env*
+**/*.pem
+**/*.sqlite*
+**/*.key
+**/*.p12

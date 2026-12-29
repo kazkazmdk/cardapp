@@ -1,6 +1,6 @@
 # CardApp
 
-Application web de fidélité pour petits commerces. React et Vite côté navigateur, Express et SQLite côté serveur. Les deux parties sont servies par le même processus Node.js. L’interface est en français.
+Application web de fidélité pour petits commerces. React et Vite côté navigateur, Express et SQLite côté serveur. En local, un seul processus Node.js sert les deux parties. En production, le site est servi par Cloudflare Workers et l’API par un conteneur Node.js relié par un tunnel privé. L’interface est en français.
 
 ## Démarrage
 
@@ -19,7 +19,7 @@ npm run build
 npm start
 ```
 
-Une base est créée dans `data/cardapp.sqlite`. Les variables `PORT` et `DB_FILE` permettent de changer le port et le chemin. Les variables de configuration sont lues dans l’environnement du processus serveur. Aucun service externe n’est nécessaire pour les cartes web.
+Une base est créée dans `data/cardapp.sqlite`. Les variables `PORT` et `DB_FILE` permettent de changer le port et le chemin. Les variables de configuration sont lues dans l’environnement du processus serveur. En local, aucun service externe n’est nécessaire. En production, la vérification des comptes commerçants nécessite une messagerie transactionnelle.
 
 ## Site et référencement
 
@@ -51,7 +51,9 @@ Les modèles et articles sont dans `server/content/`. Le site et les éditeurs p
 
 L’adresse utilisée pour ouvrir le tableau de bord détermine les liens d’inscription. Pour l’usage multiappareil, utiliser une origine HTTPS accessible sur les téléphones. Le navigateur demande l’accès à la caméra uniquement dans le scanner. Les images sont analysées localement. Un environnement de développement sur la même machine peut utiliser localhost.
 
-Le lien individuel donne accès à la carte, à l’historique et à la suppression. Le traiter comme un secret. Le commerçant peut le retrouver dans la fiche client et doit vérifier l’identité du demandeur avant tout partage. La suppression de la carte supprime les événements associés, y compris dans les statistiques. L’adresse e-mail n’est pas vérifiée et ne constitue pas un justificatif d’identité.
+Le lien personnel donne accès à la carte et à son historique. Il doit rester secret. Le bouton de suppression nécessite aussi un cookie délivré à l’inscription. Le responsable peut remplacer le lien et le QR dans la fiche après contrôle de l’identité du titulaire, sans perdre les opérations. Il peut aussi effacer la fiche. L’adresse facultative d’un client n’est pas vérifiée et ne constitue pas un justificatif.
+
+Le responsable peut délivrer un accès nominatif dans **Paramètres → Accès en caisse**. L’employé choisit **Accès employé en caisse** sur la page de connexion. Il peut scanner un code exact, créditer une visite et remettre une récompense. L’invitation est à usage unique et la session dure huit heures. Le responsable peut la révoquer à tout moment.
 
 ## Facturation
 
@@ -69,6 +71,6 @@ Ces passes contiennent un identifiant scannable et un lien vers la carte web. Le
 
 ## Exploitation
 
-Utiliser un processus serveur et un volume SQLite persistant. Chaque commerce dispose d’un accès administrateur unique. Les visites sont validées manuellement par le commerce, sans connexion automatique à la caisse. Les données de démonstration expirées sont purgées au démarrage et lors des requêtes API. Le navigateur commerçant reçoit l’historique complet de son commerce. Prévoir des agrégats et une pagination côté serveur avant de grandes volumétries.
+Voir le [guide de production](PRODUCTION.md) pour les variables, la liaison Cloudflare, la mise en service, la sauvegarde et le retour arrière. Le mode de production refuse de démarrer en cas de configuration incomplète. Aucun déploiement n’est déclenché par le dépôt.
 
-Pour publier, servir uniquement la version compilée derrière HTTPS. Renseigner les mentions légales et les coordonnées réelles de l’éditeur, adapter la notice de confidentialité et valider les conditions commerciales avant publication. Prévoir un volume persistant pour SQLite, une sauvegarde cohérente en mode WAL et une politique de conservation. Ne pas journaliser les URL privées des membres. Les sessions commerçants utilisent des cookies HTTP-only et les mots de passe sont dérivés avec scrypt. Les écritures de solde vérifient la version et le propriétaire dans une transaction. Vérifier les limites de requêtes derrière le proxy choisi, la protection des inscriptions et les règles de confidentialité du commerce avant utilisation avec des données personnelles.
+Les historiques et les fiches sont paginés côté serveur. Les compteurs glissants sont agrégés dans SQLite. Le CSV filtré est téléchargé sur demande par le responsable. `npm run bench` vérifie les lectures sur 10 000 clients et 100 000 opérations fictives dans une base isolée. La base et les limites de requêtes sont prévues pour un seul processus serveur.

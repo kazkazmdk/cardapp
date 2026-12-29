@@ -230,28 +230,35 @@ function Personal({ data }) {
         ))}
       </div>
       <Notice error={error} />
-      <button
-        className="textbtn danger"
-        disabled={busy}
-        onClick={() => {
-          if (
-            confirm(
-              "Supprimer définitivement votre carte, vos récompenses et vos données ?",
+      {data.canDelete ? (
+        <button
+          className="textbtn danger"
+          disabled={busy}
+          onClick={() => {
+            if (
+              confirm(
+                "Supprimer définitivement votre carte, vos récompenses et vos données ?",
+              )
             )
-          )
-            run(async () => {
-              await api("member/" + m.id, "DELETE");
-              try {
-                if (localStorage.getItem("member-" + c.id) === m.id)
-                  localStorage.removeItem("member-" + c.id);
-              } finally {
-                location.replace("/rejoindre/" + c.id);
-              }
-            });
-        }}
-      >
-        Supprimer ma carte
-      </button>
+              run(async () => {
+                await api("member/" + m.id, "DELETE");
+                try {
+                  if (localStorage.getItem("member-" + c.id) === m.id)
+                    localStorage.removeItem("member-" + c.id);
+                } finally {
+                  location.replace("/rejoindre/" + c.id);
+                }
+              });
+          }}
+        >
+          Supprimer ma carte
+        </button>
+      ) : (
+        <p>
+          Pour supprimer cette carte, utilisez le navigateur d’inscription ou
+          contactez {c.business}.
+        </p>
+      )}
     </>
   );
 }

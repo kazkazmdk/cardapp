@@ -73,7 +73,7 @@ export function Editor({ data, card, finish, close, preset, campaign }) {
         },
   );
   const { run, error, busy } = useTask();
-  const locked = card && data.members.some((m) => m.card === card.id);
+  const locked = card?.locked;
   const change = (opts) => set((c) => ({ ...c, ...opts }));
   const save = (e) => {
     e.preventDefault();
@@ -319,17 +319,47 @@ export function Share({ card, close }) {
   );
 }
 export function Scanner({ close, data, open }) {
-  const latest = useRef(data.members);
-  latest.current = data.members;
+  const staff = data.shop.role === "staff";
+  const [matches, setMatches] = useState([]);
   const [q, set] = useState(""),
     [message, notify] = useState(""),
     [camera, enable] = useState(true);
   const video = useRef(),
     box = useRef();
   const query = q.toLowerCase().trim();
-  const matches = data.members.filter((m) =>
-    [m.name, m.code, m.email].some((t) => t.toLowerCase().includes(query)),
-  );
+  async function lookup(value) {
+    const code = value.trim().toUpperCase();
+    if (!/^[A-F0-9]{12}$/.test(code)) {
+      notify("Saisissez les 12 caractères du code.");
+      return;
+    }
+    try {
+      const m = await api("lookup", "POST", { code });
+      if (box.current) open("member", staff ? m : m.id);
+    } catch (e) {
+      if (e.status === 401) location.replace("/connexion");
+      notify(e.message);
+    }
+  }
+  useEffect(() => {
+    if (staff) return;
+    let active = true;
+    const timer = setTimeout(
+      () =>
+        api("clients", "POST", { q: query })
+          .then((r) => {
+            if (active) setMatches(r.rows);
+          })
+          .catch((e) => {
+            if (active) notify(e.message);
+          }),
+      120,
+    );
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [staff, query]);
   useEffect(() => {
     if (!camera) return;
     let stream,
@@ -362,14 +392,9 @@ export function Scanner({ close, data, open }) {
             c.height,
           );
           if (qr) {
-            const client = latest.current.find((m) => m.code === qr.data);
-            if (client) {
-              open("member", client.id);
-              return;
-            }
-            notify(
-              "Ce QR code ne correspond à aucun client de votre commerce.",
-            );
+            lookup(qr.data);
+            enable(false);
+            return;
           }
           timer = setTimeout(read, 230);
         }
@@ -418,51 +443,85 @@ export function Scanner({ close, data, open }) {
             "Présentez le QR code personnel du client face à la caméra."}
         </p>
         <label>
-          Code, nom ou e-mail
+          {staff ? "Code personnel du client" : "Code, nom ou e-mail"}
           <input
             ref={box}
-            placeholder="Rechercher un client…"
+            placeholder={staff ? "12 caractères" : "Rechercher un client…"}
             value={q}
-            onChange={(e) => set(e.target.value)}
+            maxLength={254}
+            onChange={(e) => {
+              setMatches([]);
+              set(e.target.value);
+            }}
             onKeyDown={(e) => {
+              if (staff && e.key === "Enter") lookup(q);
               if (e.key === "Enter" && matches.length === 1)
                 open("member", matches[0].id);
             }}
           />
         </label>
-        <div className="matches">
-          {matches.length ? (
-            matches.slice(0, 6).map((m) => (
-              <button
-                key={m.id}
-                className="row"
-                onClick={() => open("member", m.id)}
-              >
-                <span className="person">
-                  <Avatar name={m.name} />
-                  <span>
-                    {m.name}
-                    <small>
-                      {data.cards.find((c) => c.id === m.card).title} · {m.code}
-                    </small>
+        {staff ? (
+          <Button onClick={() => lookup(q)}>Ouvrir la carte</Button>
+        ) : (
+          <div className="matches">
+            {matches.length ? (
+              matches.slice(0, 6).map((m) => (
+                <button
+                  key={m.id}
+                  className="row"
+                  onClick={() => open("member", m.id)}
+                >
+                  <span className="person">
+                    <Avatar name={m.name} />
+                    <span>
+                      {m.name}
+                      <small>
+                        {data.cards.find((c) => c.id === m.card).title} ·{" "}
+                        {m.code}
+                      </small>
+                    </span>
                   </span>
-                </span>
-                <ArrowRight size={17} />
-              </button>
-            ))
-          ) : (
-            <small>Aucun client trouvé.</small>
-          )}
-        </div>
+                  <ArrowRight size={17} />
+                </button>
+              ))
+            ) : (
+              <small>Aucun client trouvé.</small>
+            )}
+          </div>
+        )}
       </div>
     </Modal>
   );
 }
-export function Member({ data, member: m, close, finish }) {
+export function Profile(props) {
+  const [record, setRecord] = useState(null);
+  useEffect(() => {
+    let active = true;
+    api("profile", "POST", { id: props.id })
+      .then((r) => {
+        if (active) setRecord(r);
+      })
+      .catch((e) => {
+        if (active) setRecord({ error: e.message });
+      });
+    return () => {
+      active = false;
+    };
+  }, [props.id, props.data]);
+  if (!record?.member)
+    return (
+      <Modal title="Fiche client" close={props.close}>
+        {record?.error || "Chargement…"}
+      </Modal>
+    );
+  return <Member {...props} member={record.member} history={record.events} />;
+}
+export function Member({ data, member: m, close, finish, history = [] }) {
   const c = data.cards.find((c) => c.id === m.card);
   const [amount, set] = useState(1),
     [confirm, ask] = useState(false);
   const { run, error, busy } = useTask();
+  const staff = data.shop.role === "staff";
   function apply(type) {
     run(async () => {
       await api("operation", "POST", {
@@ -557,33 +616,73 @@ export function Member({ data, member: m, close, finish }) {
                 )}
               </div>
             </form>
-            <details>
-              <summary>Lien personnel du client</summary>
-              <p>
-                Partagez ce lien uniquement avec le titulaire après vérification
-                de son identité.
-              </p>
-              <CopyLink url={link("/carte/" + m.id)} />
-            </details>
-            <div className="stack tight">
-              <b>Dernières opérations</b>
-              {data.events
-                .filter((e) => e.member === m.id)
-                .slice(0, 4)
-                .map((e) => (
-                  <div key={e.id} className="row">
-                    <EventLabel card={c} event={e} />
-                    <small>
-                      {date(e.time, {
-                        day: "numeric",
-                        month: "short",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </small>
-                  </div>
-                ))}
-            </div>
+            {!staff && (
+              <>
+                <details>
+                  <summary>Lien personnel du client</summary>
+                  <p>
+                    Partagez ce lien uniquement avec le titulaire après
+                    vérification de son identité.
+                  </p>
+                  <CopyLink url={link("/carte/" + m.access)} />
+                  <Button
+                    variant="light"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        window.confirm(
+                          "Remplacer le lien et le QR code ? Les anciennes copies, y compris les passes mobiles, cesseront de fonctionner.",
+                        )
+                      )
+                        run(async () => {
+                          await api("reissue", "POST", { id: m.id });
+                          await finish("Nouveau lien disponible", {
+                            type: "member",
+                            id: m.id,
+                          });
+                        });
+                    }}
+                  >
+                    Remplacer le lien et le code
+                  </Button>
+                </details>
+                <div className="stack tight">
+                  <b>Dernières opérations</b>
+                  {history.slice(0, 4).map((e) => (
+                    <div key={e.id} className="row">
+                      <EventLabel card={c} event={e} />
+                      <small>
+                        {date(e.time, {
+                          day: "numeric",
+                          month: "short",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+                <button
+                  className="textbtn danger"
+                  disabled={busy}
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        "Effacer définitivement la fiche de " +
+                          m.name +
+                          ", son solde et tout son historique ?",
+                      )
+                    )
+                      run(async () => {
+                        await api("members", "DELETE", { id: m.id });
+                        await finish("Fiche client supprimée");
+                      });
+                  }}
+                >
+                  Supprimer la fiche client
+                </button>
+              </>
+            )}
           </>
         )}
       </div>

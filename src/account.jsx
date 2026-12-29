@@ -53,7 +53,21 @@ export function Auth({ action }) {
     login = action === "login";
   const { run, busy, error } = useTask();
   const [code, save] = useState("");
+  const [verification, enable] = useState(false);
+  const [sent, setSent] = useState("");
+  const [byEmail, setByEmail] = useState(false);
+  const [staff, setStaff] = useState(false);
+  const [legacy, setLegacy] = useState(false);
   const q = location.search;
+  function requestCode(event) {
+    const field = event.currentTarget.form.elements.email;
+    if (!field.reportValidity()) return;
+    const email = field.value;
+    run(async () => {
+      await api("email-code", "POST", { email, purpose: action });
+      setSent(email);
+    });
+  }
   const next = () =>
     location.replace("/app" + (q || (signup ? "?creer=1" : "")));
   useEffect(() => {
@@ -64,6 +78,9 @@ export function Auth({ action }) {
           ? "Récupération du compte"
           : "Connexion") + " | CardApp";
     let active = true;
+    api("auth-options")
+      .then((r) => enable(r.verification))
+      .catch(() => {});
     api("session")
       .then((s) => {
         if (active && s.authenticated && !s.demo) location.replace("/app" + q);
@@ -77,7 +94,14 @@ export function Auth({ action }) {
     e.preventDefault();
     const input = Object.fromEntries(new FormData(e.currentTarget));
     run(async () => {
-      const result = await api(action, "POST", input);
+      const result = await api(
+        staff ? "staff/login" : byEmail ? "reset-email" : action,
+        "POST",
+        input,
+      ).catch((err) => {
+        if (err.status === 403) setLegacy(true);
+        throw err;
+      });
       if (result.recoveryCode) save(result.recoveryCode);
       else next();
     });
@@ -109,66 +133,135 @@ export function Auth({ action }) {
                 )}
               </h1>
               <p>
-                {signup
-                  ? "Créez votre carte gratuitement, sans carte bancaire."
-                  : reset
-                    ? "Utilisez le code de secours obtenu à l’inscription ou dans vos paramètres."
-                    : "Connectez-vous à votre espace commerçant."}
+                {staff
+                  ? "Utilisez le code à usage unique fourni par votre responsable."
+                  : byEmail
+                    ? "Confirmez votre adresse avec le code reçu par e-mail."
+                    : signup
+                      ? "Créez votre carte gratuitement, sans carte bancaire."
+                      : reset
+                        ? "Utilisez le code de secours obtenu à l’inscription ou dans vos paramètres."
+                        : "Connectez-vous à votre espace commerçant."}
               </p>
               <form className="stack" onSubmit={submit}>
-                {signup && (
-                  <>
-                    <label>
-                      Votre nom
-                      <input
-                        name="owner"
-                        required
-                        maxLength={56}
-                        autoComplete="name"
-                        placeholder="Camille Martin"
-                      />
-                    </label>
-                    <label>
-                      Nom du commerce
-                      <input
-                        name="name"
-                        required
-                        maxLength={56}
-                        autoComplete="organization"
-                        placeholder="Maison Moka"
-                      />
-                    </label>
-                  </>
-                )}
-                <label>
-                  Adresse e-mail
-                  <input
-                    name="email"
-                    type="email"
-                    required
-                    autoComplete="username"
-                    maxLength={254}
-                    placeholder="vous@commerce.fr"
-                  />
-                </label>
-                {reset && (
+                {staff ? (
                   <label>
-                    Code de secours
+                    Invitation de caisse
                     <input
+                      name="invitation"
                       required
-                      name="recoveryCode"
                       maxLength={128}
                       autoComplete="off"
-                      spellCheck={false}
                     />
                   </label>
-                )}
-                <Password
-                  current={login}
-                  label={reset ? "Nouveau mot de passe" : "Mot de passe"}
-                />
-                {login && (
-                  <a href={"/recuperation" + q}>Mot de passe oublié ?</a>
+                ) : (
+                  <>
+                    {signup && (
+                      <>
+                        <label>
+                          Votre nom
+                          <input
+                            name="owner"
+                            required
+                            maxLength={56}
+                            autoComplete="name"
+                            placeholder="Camille Martin"
+                          />
+                        </label>
+                        <label>
+                          Nom du commerce
+                          <input
+                            name="name"
+                            required
+                            maxLength={56}
+                            autoComplete="organization"
+                            placeholder="Maison Moka"
+                          />
+                        </label>
+                      </>
+                    )}
+                    <label>
+                      Adresse e-mail
+                      <input
+                        name="email"
+                        onChange={() => setSent("")}
+                        type="email"
+                        required
+                        autoComplete="username"
+                        maxLength={254}
+                        placeholder="vous@commerce.fr"
+                      />
+                    </label>
+                    {verification && (signup || byEmail || legacy) && (
+                      <>
+                        <Button
+                          variant="light"
+                          disabled={busy}
+                          type="button"
+                          onClick={requestCode}
+                        >
+                          {sent
+                            ? "Renvoyer le code"
+                            : "Recevoir mon code par e-mail"}
+                        </Button>
+                        {sent && (
+                          <small role="status">
+                            Code envoyé à {sent}. Il est valable 10 minutes.
+                          </small>
+                        )}
+                        <label>
+                          Code reçu par e-mail
+                          <input
+                            name="mailCode"
+                            required
+                            inputMode="numeric"
+                            pattern="[0-9]{8}"
+                            maxLength={8}
+                            autoComplete="one-time-code"
+                          />
+                        </label>
+                      </>
+                    )}
+                    {reset && !byEmail && (
+                      <label>
+                        Code de secours
+                        <input
+                          required
+                          name="recoveryCode"
+                          maxLength={128}
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      </label>
+                    )}
+                    <Password
+                      current={login}
+                      label={reset ? "Nouveau mot de passe" : "Mot de passe"}
+                    />
+                    {login && (
+                      <a href={"/recuperation" + q}>Mot de passe oublié ?</a>
+                    )}
+                    {reset && verification && (
+                      <button
+                        className="textbtn"
+                        type="button"
+                        onClick={() => setByEmail(!byEmail)}
+                      >
+                        {byEmail
+                          ? "Utiliser mon code de secours"
+                          : "Je n’ai plus mon code de secours"}
+                      </button>
+                    )}
+                    {signup && (
+                      <small>
+                        En créant mon espace, j’accepte les{" "}
+                        <a href="/conditions" target="_blank" rel="noreferrer">
+                          conditions d’utilisation
+                        </a>
+                        .
+                      </small>
+                    )}
+                  </>
                 )}
                 <Notice error={error} />
                 <Button disabled={busy}>
@@ -180,6 +273,15 @@ export function Auth({ action }) {
                   <ArrowRight size={18} />
                 </Button>
               </form>
+              {login && (
+                <button
+                  type="button"
+                  className="textbtn"
+                  onClick={() => setStaff(!staff)}
+                >
+                  {staff ? "Connexion responsable" : "Accès employé en caisse"}
+                </button>
+              )}
               <p>
                 {signup ? "Déjà inscrit ? " : login ? "Nouveau ici ? " : ""}
                 <a href={(login ? "/inscription" : "/connexion") + q}>

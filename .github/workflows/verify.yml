@@ -1,0 +1,24 @@
+name: Vérifications CardApp
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm test
+      - run: PUBLIC_URL=https://cardapp.example.org node --test test/security.test.js test/site.test.js
+      - run: npm run cloudflare:check
+      - run: docker build -t cardapp:verify .

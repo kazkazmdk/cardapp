@@ -1,5 +1,5 @@
 import { csvCell } from "./csv";
-import React, { useState, useId } from "react";
+import React, { useState, useId, useEffect } from "react";
 import {
   Users,
   Gift,
@@ -15,6 +15,8 @@ import {
   ScanLine,
 } from "lucide-react";
 import {
+  api,
+  Notice,
   Pass,
   Button,
   Avatar,
@@ -27,12 +29,12 @@ import {
   units,
 } from "./ui";
 const DAY = 86400000;
-function group(events, type, days, now) {
+function group(events, type, days) {
   const series = Array(days * 2).fill(0);
   for (const e of events) {
-    const age = Math.max(0, Math.floor((now - e.time) / DAY));
+    const age = e.age;
     if (e.type === type && age < series.length)
-      series[series.length - age - 1]++;
+      series[series.length - age - 1] += e.n;
   }
   return [series.slice(days), series.slice(0, days)];
 }
@@ -224,7 +226,7 @@ function timeLabel(n) {
     minute: "2-digit",
   });
 }
-function Table({ rows, clients = false, open, cards, people }) {
+function Table({ rows, clients = false, open, cards }) {
   return (
     <div className="table-scroll">
       <table>
@@ -240,7 +242,9 @@ function Table({ rows, clients = false, open, cards, people }) {
         </thead>
         <tbody>
           {rows.map((r) => {
-            const m = clients ? r : people.get(r.member),
+            const m = clients
+                ? r
+                : { id: r.member, name: r.name, card: r.card },
               c = cards.find((c) => c.id === m.card);
             return (
               <tr key={r.id} onClick={() => open("member", m.id)}>
@@ -323,19 +327,46 @@ export function Records({ data, open, clients }) {
   const [q, set] = useState(""),
     [page, setPage] = useState(0),
     [filter, setFilter] = useState("all");
-  const { cards, members, events, people } = data;
-  const rows = (clients ? members : events).filter((r) => {
-    const m = clients ? r : people.get(r.member);
-    return (
-      (filter === "all" ||
-        (clients ? m.card : r.type) === filter ||
-        (filter === "sleep" && Date.now() - m.last >= 30 * DAY)) &&
-      [m.name, m.email, m.code]
-        .join(" ")
-        .toLowerCase()
-        .includes(q.toLowerCase().trim())
+  const { cards } = data;
+  const [exporting, setExporting] = useState(false);
+  const [result, setResult] = useState({ rows: [], total: 0 });
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(
+      () =>
+        api(clients ? "clients" : "history", "POST", { q, filter, page })
+          .then((r) => {
+            if (!active) return;
+            if (page && page * 10 >= r.total) setPage(0);
+            setResult(r);
+          })
+          .catch(
+            (err) =>
+              active && setResult({ rows: [], total: 0, error: err.message }),
+          ),
+      120,
     );
-  });
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [data, clients, q, filter, page]);
+  const { rows } = result;
+  async function download() {
+    setExporting(true);
+    try {
+      const files = await api("clients", "POST", {
+        q,
+        filter,
+        exportAll: true,
+      });
+      exportCSV(files.rows, cards);
+    } catch (err) {
+      setResult({ rows: [], total: 0, error: err.message });
+    } finally {
+      setExporting(false);
+    }
+  }
   return (
     <section className="panel records">
       <div className="tools">
@@ -345,6 +376,7 @@ export function Records({ data, open, clients }) {
             placeholder="Rechercher un client…"
             aria-label="Rechercher un client"
             value={q}
+            maxLength={254}
             onChange={(e) => {
               set(e.target.value);
               setPage(0);
@@ -376,23 +408,20 @@ export function Records({ data, open, clients }) {
         {clients && (
           <Button
             variant="light"
-            onClick={() => exportCSV(rows, cards)}
+            onClick={download}
+            disabled={exporting}
             icon={Download}
           >
             Exporter
           </Button>
         )}
       </div>
-      {rows.length ? (
+      {result.error ? (
+        <Notice error={result.error} />
+      ) : rows.length ? (
         <>
-          <Table
-            rows={rows.slice(page * 10, page * 10 + 10)}
-            clients={clients}
-            open={open}
-            cards={cards}
-            people={people}
-          />
-          <Pager page={page} setPage={setPage} total={rows.length} />
+          <Table rows={rows} clients={clients} open={open} cards={cards} />
+          <Pager page={page} setPage={setPage} total={result.total} />
         </>
       ) : (
         <Empty>Aucun résultat.</Empty>
@@ -452,10 +481,10 @@ export function CardBox({ card, open, options, choose, canEnroll = true }) {
 }
 export function Overview({ data, open, go, days }) {
   const [selected, choose] = useState("");
-  const { cards, events, people } = data,
+  const { cards, events } = data,
     now = Date.now();
   const stats = Object.fromEntries(
-    ["visit", "join", "reward"].map((k) => [k, group(events, k, days, now)]),
+    ["visit", "join", "reward"].map((k) => [k, group(data.counts, k, days)]),
   );
   if (!cards.length)
     return (
@@ -525,12 +554,7 @@ export function Overview({ data, open, go, days }) {
           </button>
         </div>
         {events.length ? (
-          <Table
-            rows={events.slice(0, 5)}
-            open={open}
-            cards={cards}
-            people={people}
-          />
+          <Table rows={events.slice(0, 5)} open={open} cards={cards} />
         ) : (
           <Empty>Les premières inscriptions et visites apparaîtront ici.</Empty>
         )}

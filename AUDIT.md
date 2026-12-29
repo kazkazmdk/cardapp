@@ -15,38 +15,39 @@
 
 ## Contrôles effectués
 
-- Les 25 tests Node passent, dont les tests d’isolation des commerces, de propriété des cartes, de concurrence sur les soldes et les codes de secours, de révocation des sessions, de suppression et de traitement des événements de paiement simulés.
+- Les 34 tests Node passent, dont les tests d’isolation des commerces, de propriété des cartes, de concurrence sur les soldes et les codes de secours, de révocation des sessions, de suppression et de traitement des événements de paiement simulés.
 - Les huit tests de configuration HTTP et du site ont aussi été exécutés avec une origine HTTPS déclarée. Cela vérifie les en-têtes et les URL générées. Le certificat et la terminaison TLS du futur hébergeur restent à contrôler.
 - `npm audit --json` sur le fichier de verrouillage complet signale zéro vulnérabilité connue lors du contrôle. La couverture dépend des avis disponibles dans le registre npm.
 - Les 500 pages ont été parcourues dans Chromium. Le sitemap et le maillage ont été vérifiés en HTTP, avec des titres, des H1 et des descriptions distincts. Les comparaisons personnalisées sont exclues de l’index.
 - Les données publiques sont agrégées hors ligne sans lire SQLite. Les données de fidélité et les données de l’observatoire sont séparées. Voir [Méthode](OBSERVATOIRE.md).
 
-## Avant ouverture au public
+## Vérifications de préparation à la production
 
-| Priorité | Action | Critère de validation |
+| Point de l’audit | Correction et essai local | Vérification sur l’hébergement réel |
 | --- | --- | --- |
-| Haute | Définir l’origine publique et servir la version compilée en HTTPS. | `PUBLIC_URL` contient le domaine final, sans chemin. Certificat valide, redirection HTTP, cookie `Secure`, domaine et adresses du sitemap cohérents. Le serveur de développement reste privé. |
-| Haute | Protéger les liens clients et les exports. | Les journaux d’accès, outils d’analyse et rapports d’erreur ne conservent pas les URL privées de carte ou de portefeuille. Seules les personnes autorisées voient les fichiers clients. |
-| Haute | Contrôler les sauvegardes et accès à SQLite. | Répertoire privé sur volume persistant, sauvegarde cohérente en mode WAL, durée de conservation définie et restauration testée. |
-| Haute | Définir la politique de compte et de récupération. | Le commerçant conserve son code de secours. La procédure d’assistance précise la vérification d’identité et la perte simultanée du mot de passe et du code. Les adresses e-mail ne sont pas vérifiées. |
-| Avant diffusion | Vérifier le proxy et les limites de requêtes. | Le serveur identifie correctement le client derrière le proxy de confiance. Les limites s’appliquent séparément aux clients. Une réplication du serveur nécessitera un stockage partagé des limites et une révision du fonctionnement SQLite. |
-| Avant collecte | Adapter les mentions légales et l’information des personnes. | Coordonnées de l’éditeur, finalités, base légale, procédures d’exercice des droits et durées de conservation approuvées. Les exports et sauvegardes font partie de la procédure d’effacement. |
-| Avant activation | Vérifier les prestataires. | Paiement, annulation et webhook vérifiés dans Stripe en mode test. Apple et Google Wallet essayés avec les comptes émetteurs et les appareils visés. |
+| HTTPS et origine | Worker à origine fixe, HSTS, refus des écritures HTTP, cookie Secure et vérification des URL canoniques générées. Compilation et essai Wrangler à blanc. | Domaine, certificat et redirection depuis le réseau public. |
+| Liens et exports | Le lien permet de consulter la carte. La suppression en libre-service nécessite aussi un cookie HttpOnly du navigateur d’inscription. Le responsable peut remplacer le lien et le QR sans perte du solde, ou supprimer la fiche. L’export filtré est réservé au responsable. | Contrôler les journaux Cloudflare, le connecteur et l’absence de collecteur d’URL privées. Organiser la suppression des copies de CSV. |
+| Base de données | Processus non privilégié, répertoires privés, volumes distincts, instantanés au démarrage puis toutes les 24 h, rotation sur sept jours. Restauration locale vérifiée sur base active en WAL avec invalidation des sessions. | Chiffrement, copie hors site, alerte de santé et exercice de reprise avec les droits de l’exploitant. |
+| Accès | Vérification par e-mail avant inscription en production, récupération par adresse déjà vérifiée, code de secours à usage unique et révocation des sessions. Les employés disposent d’un accès de caisse nominatif et révocable. | Configurer Resend et vérifier la réception. Le parcours a été testé avec une messagerie simulée. Valider la procédure d’assistance. |
+| Proxy | Liaison Workers VPC, secret partagé avec l’API, adresse fournie par Cloudflare, en-têtes de transfert fournis par le navigateur ignorés. Refus des appels directs et séparation de deux quotas testés. | Vérifier le tunnel, l’acheminement et les limites en conditions réelles. Un seul processus API est prévu. |
+| Information des personnes | Pages légales et politique de conservation intégrées. Le contrôle de configuration refuse une identité incomplète et exige la validation des textes. | Compléter les coordonnées de l’éditeur et des hébergeurs. Faire valider les bases légales, la durée de conservation et les sous-traitants. |
+| Prestataires | Tests Stripe simulés. Options désactivées en l’absence de configuration. Le démarrage de production bloque les paramètres partiels ou non validés. | Avant activation, tester Stripe, les webhooks et les deux portefeuilles sur les comptes et appareils cibles. |
 
-## Risques qui subsistent
+## Charge et limites
 
-Le lien personnel donne accès à la consultation et à la suppression de la carte. Toute personne qui le détient peut exercer ces actions. La désactivation de la mémorisation ne supprime ni les favoris, ni l’historique, ni les copies du lien. Les identifiants déjà mémorisés avant cette mise à jour restent sur les appareils jusqu’à leur retrait. Les liens ne sont pas révocables individuellement sans supprimer la carte.
+Les écrans clients et historique demandent dix lignes à la fois. La vue d’ensemble renvoie cinq opérations et des agrégats journaliers. Les liens personnels sont demandés à l’ouverture de la fiche. Le script de mesure utilise 10 000 clients et 100 000 opérations fictives en mémoire. Sur dix lectures successives dans l’environnement de développement, les médianes observées sont de 174 ms pour la vue d’ensemble, 14 ms pour une page de clients et 132 ms pour une page d’historique. Ces chiffres ne prédisent ni le débit en concurrence ni les latences réseau. Un export CSV complet mobilise encore la mémoire du serveur et du navigateur.
 
-Un commerce utilise un seul accès administrateur. Les salariés ne disposent pas de permissions séparées. Le tableau de bord charge l’historique complet du commerce. Avant une exploitation à grande échelle, évaluer les rôles par employé, la pagination et la charge sur des volumes représentatifs.
+Toute personne détenant un lien valide peut encore consulter la carte. En cas de perte, demander au commerce de remplacer le lien après vérification. La rotation ne retire pas les anciennes copies des appareils. Avant une restauration, tenir compte des demandes d’effacement et des révocations postérieures au fichier restauré. Consulter le [guide de production](PRODUCTION.md).
 
-Le contrôle est une revue défensive locale. Son périmètre exclut les tests d’intrusion, l’infrastructure de production, les prestataires réels et une certification réglementaire. Les protections contre la mise en cache et l’indexation complètent le contrôle d’accès.
+Le contrôle est une revue défensive locale. Son périmètre exclut les tests d’intrusion, l’infrastructure de production, les prestataires réels et une certification réglementaire.
 
 ## Rejouer les contrôles
 
 ```sh
 npm ci
 npm test
-npm run build
+npm run cloudflare:check
+npm run bench
 npm audit --json
 PUBLIC_URL=https://cardapp.example.org node --test test/security.test.js test/site.test.js
 ```

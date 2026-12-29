@@ -6,3 +6,10 @@ data/
 *.pem
 *.p12
 .DS_Store
+.dev.vars*
+.cloudflare/
+.wrangler/
+backups/
+*.sqlite*
+*.key
+*service-account*.json

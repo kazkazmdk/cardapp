@@ -31,7 +31,9 @@ import { guides } from "./content/guides.js";
 import { campaigns } from "./content/campaigns.js";
 import { tools } from "./content/tools.js";
 import { features, faq } from "./content/common.js";
-import { billingEnabled } from "./billing.js";
+import { billingEnabled as configuredBilling } from "./billing.js";
+const billingEnabled =
+  configuredBilling || process.env.CARDAPP_STATIC_BILLING === "yes";
 
 const esc = (s) =>
   String(s)
@@ -73,7 +75,7 @@ const header = `<header class="wrap top">${brand}
 ${menu("Produit", product)}${menu("Métiers", sectors)}<a href="/tarifs">Tarifs</a>${menu("Ressources", resources)}
 <div class="account"><a href="/connexion" data-session>Connexion</a><a href="/inscription" class="action small">Créer ma carte ${go}</a></div>
 </nav></header>`;
-const footer = `<footer><div class="wrap"><div class="footgrid"><div>${brand}<p>La carte de fidélité digitale<br>des commerces de quartier.</p></div><div><b>CardApp</b>${links([...product, ["Tarifs", "/tarifs"]])}</div><div><b>Métiers</b>${links([...sectors.slice(0, 3), sectors.at(-1)])}</div><div><b>Ressources</b>${links([...resources, ["Confidentialité", "/confidentialite"]])}</div></div><div class="copyright">© ${new Date().getFullYear()} CardApp <a href="#haut">Retour en haut ↑</a></div></div></footer>`;
+const footer = `<footer><div class="wrap"><div class="footgrid"><div>${brand}<p>La carte de fidélité digitale<br>des commerces de quartier.</p></div><div><b>CardApp</b>${links([...product, ["Tarifs", "/tarifs"]])}</div><div><b>Métiers</b>${links([...sectors.slice(0, 3), sectors.at(-1)])}</div><div><b>Ressources</b>${links([...resources, ["Confidentialité", "/confidentialite"], ["Mentions légales", "/mentions-legales"], ["Conditions", "/conditions"]])}</div></div><div class="copyright">© ${new Date().getFullYear()} CardApp <a href="#haut">Retour en haut ↑</a></div></div></footer>`;
 const stamp = `<svg class="seal" viewBox="0 0 130 130" aria-hidden="true">
 <defs><path id="circle" d="M65,65m-47,0a47,47 0 1,1 94,0a47,47 0 1,1 -94,0"/></defs>
 <circle fill="#e1fb74" cx="65" cy="65" r="64"/>
@@ -227,10 +229,27 @@ function article(base, name, x, others) {
     `</article><aside>${aside}</aside></div><h2>À découvrir aussi</h2>${catalogue(base, others)}</div>${callout}`
   );
 }
+const field = (key) =>
+  esc(process.env[key]?.trim() || "À renseigner avant ouverture");
+const legal = `<div class="wrap story"><h1>Mentions légales</h1><article>
+${section("Éditeur", field("PUBLISHER_NAME") + "<br>" + field("PUBLISHER_REGISTER") + "<br>" + field("PUBLISHER_ADDRESS"))}
+${section("Direction de la publication", field("PUBLISHER_DIRECTOR"))}
+${section("Nous contacter", field("CONTACT_EMAIL") + "<br>" + field("PUBLISHER_PHONE"))}
+${section("Hébergement", "Cloudflare assure la diffusion du site. " + field("HOST_DETAILS"))}
+</article></div>`;
+const terms = `<div class="wrap story"><h1>Conditions d’utilisation</h1><article>
+${section("Objet", "CardApp permet aux professionnels de proposer un programme de fidélité dans leur commerce. Le responsable choisit le barème, décrit les conditions de l’offre et remet les récompenses promises à ses clients. Il assure l’exactitude des informations affichées.")}
+${section("Accès", "Le responsable protège ses identifiants, conserve son code de secours et attribue un accès individuel à chaque employé de caisse. Toute tentative d’accès aux données d’un autre commerce, de fraude ou d’envoi de contenus illicites est interdite. La démo est réservée à des essais fictifs.")}
+${section("Données des clients", "Le commerce informe ses clients, limite les informations demandées et protège ses exports. Il traite les demandes de correction et d’effacement. Le lien et le QR code sont personnels. En cas de perte, contactez le commerce pour les remplacer.")}
+${section("Service et résiliation", 'Les fonctionnalités disponibles figurent sur la <a href="/tarifs">page des tarifs</a>. Si vous avez souscrit un abonnement, résiliez-le depuis la facturation avant de supprimer votre espace. La suppression du compte efface les cartes associées. Prévenez les clients et honorez les récompenses en cours avant la fermeture.')}
+${section("Assistance et réclamations", field("CONTACT_EMAIL"))}
+</article></div>`;
 const privacy = `<div class="wrap story"><h1>Vos données dans CardApp</h1><article>
+${section("Responsabilités", field("PUBLISHER_NAME") + " gère les comptes professionnels pour exécuter le contrat, sécurise les accès dans son intérêt légitime et respecte ses obligations comptables. Chaque commerce est responsable du programme qu’il vous propose. CardApp traite les informations des cartes pour son compte, pour gérer votre adhésion, comptabiliser vos visites et délivrer les avantages convenus.")}
 ${section("Carte de fidélité", "Un prénom ou un pseudo est nécessaire. L’e-mail est facultatif. Le commerce accède à votre fiche, à votre code, au solde et à l’historique des opérations. Il peut exporter les informations de ses membres. Les campagnes apparaissent sur la carte web, sans envoi publicitaire par e-mail.")}
-${section("Lien et suppression", "Votre lien personnel donne accès à la carte. Gardez-le privé. Si vous activez la mémorisation, le navigateur conserve un identifiant privé pour retrouver votre carte depuis l’affiche du magasin. Pour le retirer, ouvrez « Conserver ma carte » puis « Oublier sur cet appareil ». Pensez aussi aux favoris et à l’historique sur un appareil partagé. Le bouton de suppression de votre carte efface la fiche et ses opérations dans CardApp. Pour les données déjà exportées ou une correction, contactez le commerce auprès duquel vous vous êtes inscrit.")}
-${section("Sessions", "Le cookie du commerçant conserve sa connexion pendant 30 jours ou jusqu’à la déconnexion. Les démos utilisent une session de 24 heures. Les comptes et cartes persistent jusqu’à leur suppression. Les images du scanner sont traitées sur votre appareil.")}
+${section("Lien et suppression", "Votre lien personnel donne accès à la carte. Gardez-le privé. Si vous activez la mémorisation, le navigateur conserve un identifiant privé pour retrouver votre carte depuis l’affiche du magasin. Pour le retirer, ouvrez « Conserver ma carte » puis « Oublier sur cet appareil ». Pensez aussi aux favoris et à l’historique sur un appareil partagé. Un cookie de sécurité valable 180 jours permet de supprimer la fiche et ses opérations depuis le navigateur d’inscription. Sans ce cookie, demandez la suppression au commerçant. Celui-ci peut aussi invalider le lien et le QR code. Pour les données déjà exportées ou une correction, contactez le commerce auprès duquel vous vous êtes inscrit.")}
+${section("Sessions", "Le cookie du commerçant conserve sa connexion pendant 30 jours ou jusqu’à la déconnexion. La session de caisse dure 8 heures. Les démos utilisent une session de 24 heures. Les comptes et cartes persistent jusqu’à leur suppression. Les sauvegardes locales font l’objet d’une rotation quotidienne sur sept jours. Les images du scanner sont traitées sur votre appareil.")}
+${section("Destinataires et droits", "Le responsable peut exporter les fiches. Le personnel de caisse voit les informations nécessaires au passage sur présentation du code. Les prestataires d’hébergement assurent la diffusion et le stockage. Resend traite les e-mails de vérification des comptes professionnels. Les codes expirent après 10 minutes. Pour exercer vos droits d’accès, de rectification, de suppression, de limitation, de portabilité ou d’opposition selon votre situation, contactez le commerce pour votre carte ou l’éditeur pour votre compte professionnel à l’adresse " + field("CONTACT_EMAIL") + ". Vous pouvez adresser une réclamation à la CNIL.")}
 ${section("Services facultatifs", "Le choix d’un portefeuille mobile transmet les informations du pass à son opérateur. Si le paiement en ligne est activé, Stripe traite les informations de facturation lors de la souscription. La suppression de la carte web ne supprime pas sa copie sur votre appareil.")}
 </article></div>`;
 const pages = new Map();
@@ -391,6 +410,19 @@ Sitemap: ${origin(req)}/sitemap.xml
         `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${publicPaths.map((path) => `<url><loc>${origin(req)}${path}</loc></url>`).join("")}</urlset>`,
       ),
   );
+  for (const [path, title, html] of [
+    ["/conditions", "Conditions d’utilisation", terms],
+    ["/mentions-legales", "Mentions légales", legal],
+  ]) {
+    app.get(path, (req, res) =>
+      render(
+        req,
+        res,
+        { title, description: title + " du service CardApp.", html },
+        false,
+      ),
+    );
+  }
   app.get("/confidentialite", (req, res) =>
     render(
       req,

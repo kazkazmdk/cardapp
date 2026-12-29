@@ -7,7 +7,8 @@ export const id = () => randomBytes(18).toString("base64url");
 export const code = () => randomBytes(6).toString("hex").toUpperCase();
 export const day = 86400000;
 export function open(file) {
-  if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
+  if (file !== ":memory:")
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(file);
   db.exec(`
  PRAGMA foreign_keys=ON;
@@ -51,6 +52,39 @@ export function open(file) {
   ) {
     db.exec("ALTER TABLE shops ADD COLUMN recovery_hash TEXT");
   }
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS staff(
+      id TEXT PRIMARY KEY, shop TEXT NOT NULL REFERENCES shops ON DELETE CASCADE,
+      name TEXT NOT NULL, invitation TEXT UNIQUE, expires INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS staff_shop ON staff(shop);
+    CREATE TABLE IF NOT EXISTS mail_codes(
+      email TEXT, purpose TEXT, hash TEXT NOT NULL, expires INTEGER NOT NULL,
+      remaining INTEGER NOT NULL, PRIMARY KEY(email,purpose));
+    CREATE INDEX IF NOT EXISTS mail_expiry ON mail_codes(expires);
+    CREATE INDEX IF NOT EXISTS recent_events ON events(member,time DESC,id DESC);
+  `);
+  for (const [table, column, definition] of [
+    ["members", "access", "TEXT"],
+    ["members", "proof", "TEXT"],
+    ["shops", "verified", "INTEGER NOT NULL DEFAULT 0"],
+    ["sessions", "employee", "TEXT REFERENCES staff(id) ON DELETE CASCADE"],
+    ["events", "employee", "TEXT REFERENCES staff(id) ON DELETE SET NULL"],
+  ]) {
+    if (
+      !db
+        .prepare(`PRAGMA table_info(${table})`)
+        .all()
+        .some((c) => c.name === column)
+    )
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+  db.exec(`
+    UPDATE members SET access=id WHERE access IS NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS member_access ON members(access);
+    CREATE INDEX IF NOT EXISTS staff_sessions ON sessions(employee);
+    CREATE INDEX IF NOT EXISTS staff_events ON events(employee);
+  `);
+  db.prepare("DELETE FROM mail_codes WHERE expires<=?").run(Date.now());
   db.prepare("DELETE FROM shops WHERE demo=1 AND created<=?").run(
     Date.now() - day,
   );
@@ -71,8 +105,8 @@ export function atomic(db, fn) {
 export function enroll(db, card, name, email, now = Date.now()) {
   const member = id();
   db.prepare(
-    "INSERT INTO members(id,card,code,name,email,joined) VALUES(?,?,?,?,?,?)",
-  ).run(member, card, code(), name, email, now);
+    "INSERT INTO members(id,card,code,name,email,joined,access) VALUES(?,?,?,?,?,?,?)",
+  ).run(member, card, code(), name, email, now, member);
   db.prepare(
     "INSERT INTO events(member,type,amount,time) VALUES(?,'join',0,?)",
   ).run(member, now);

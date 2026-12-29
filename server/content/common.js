@@ -29,7 +29,7 @@ export const faq = [
   ],
   [
     "Comment récupérer mon compte commerçant ?",
-    "Depuis la connexion, choisissez « Mot de passe oublié ». Saisissez votre e-mail et le code de secours remis à la création du compte. Conservez le nouveau code en lieu sûr. Si vous êtes encore connecté et connaissez votre mot de passe, vous pouvez également régénérer ce code dans les paramètres.",
+    "Depuis la connexion, choisissez « Mot de passe oublié ». Saisissez votre e-mail et le code de secours remis à la création du compte. Si vous avez perdu ce code, la récupération par e-mail est proposée pour les adresses vérifiées lorsque la messagerie est active. Conservez le nouveau code en lieu sûr. Si vous êtes encore connecté et connaissez votre mot de passe, vous pouvez également régénérer ce code dans les paramètres.",
   ],
   [
     "Puis-je exporter mon fichier client ?",

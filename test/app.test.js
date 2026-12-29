@@ -58,6 +58,17 @@ const card = {
   logo: "",
 };
 
+async function history(client) {
+  const events = [];
+  let page = 0;
+  while (true) {
+    const { rows, total } = await client("history", { page: page++ });
+    events.push(...rows);
+    if (events.length === total) return events;
+    assert.equal(rows.length, 10);
+  }
+}
+
 test("Démonstrations isolées et peuplées", async (t) => {
   const browser = await fixture(t),
     one = browser(),
@@ -67,10 +78,12 @@ test("Démonstrations isolées et peuplées", async (t) => {
   const a = await one("dashboard"),
     b = await two("dashboard");
   assert.equal(a.shop.demo, 1);
-  assert(a.members.length > 10);
+  const { rows: members } = await one("clients", { exportAll: true });
+  assert(members.length > 10);
   assert.notEqual(a.cards[0].id, b.cards[0].id);
-  for (const m of a.members) {
-    const history = a.events.filter((e) => e.member === m.id);
+  const allEvents = await history(one);
+  for (const m of members) {
+    const history = allEvents.filter((e) => e.member === m.id);
     assert.equal(history.at(-1).type, "join");
     assert.equal(
       history.reduce((total, e) => total + e.amount, 0),
@@ -132,7 +145,7 @@ test("Inscription, contrôle de propriété, double scan et consommation", async
   await a("operation", { ...v, type: "reward", version: 2 });
   assert.equal((await get()).member.balance, 0);
   assert.equal((await get()).events.length, 4);
-  assert.deepEqual((await b("dashboard")).members, []);
+  assert.deepEqual((await b("clients", {})).rows, []);
   await visitor("member/" + id, {}, 200, "DELETE");
   await visitor("member/" + id, null, 404);
   assert.equal((await a("dashboard")).events.length, 0);
@@ -169,7 +182,9 @@ test("Affichage ciblé après 21 jours sans visite, retrait dès le retour", asy
     a = browser(),
     v = browser();
   await a("demo", {});
-  const { cards, members, events } = await a("dashboard");
+  const { cards } = await a("dashboard");
+  const { rows: members } = await a("clients", { exportAll: true });
+  const events = await history(a);
   const now = Date.now(),
     recent = new Set(
       events.filter((e) => now - e.time < 21 * 86400000).map((e) => e.member),
@@ -187,4 +202,72 @@ test("Affichage ciblé après 21 jours sans visite, retrait dès le retour", asy
   assert.equal((await v(path)).campaigns.length, 1);
   await a("operation", { type: "visit", code: old.code, version: old.version });
   assert.equal((await v(path)).campaigns.length, 0);
+});
+
+test("La possession du lien ne suffit pas pour supprimer une carte. Un remplacement préserve son solde", async (t) => {
+  const browser = await fixture(t),
+    owner = browser(),
+    visitor = browser(),
+    reader = browser(),
+    other = browser();
+  await owner("register", shop);
+  const { id: cardId } = await owner("cards", card);
+  const { id: link } = await visitor("join/" + cardId, { name: "Alice" });
+  const initial = await visitor("member/" + link);
+  assert.equal(initial.canDelete, true);
+  assert.equal((await reader("member/" + link)).canDelete, false);
+  await reader("member/" + link, {}, 403, "DELETE");
+  const { rows: members } = await owner("clients", {});
+  const id = members[0].id;
+  assert.notEqual(id, link);
+  assert.ok(!("access" in members[0]));
+  assert.equal((await owner("profile", { id })).member.access, link);
+  assert.ok(!("proof" in members[0]));
+  await owner("operation", {
+    type: "visit",
+    code: initial.member.code,
+    version: 0,
+  });
+  await other("demo", {});
+  await other("reissue", { id }, 404);
+  await other("members", { id }, 404, "DELETE");
+  await owner("reissue", { id });
+  await visitor("member/" + link, null, 404);
+  await visitor("member/" + link, {}, 404, "DELETE");
+  await owner("lookup", { code: initial.member.code }, 404);
+  const updated = (await owner("profile", { id })).member;
+  const page = await visitor("member/" + updated.access);
+  assert.equal(page.canDelete, false);
+  assert.equal(page.member.balance, 1);
+  assert.notEqual(page.member.code, initial.member.code);
+  await owner("members", { id }, 200, "DELETE");
+  await reader("member/" + updated.access, null, 404);
+  assert.equal((await owner("history", {})).total, 0);
+});
+test("Historique paginé et statistiques agrégées sans fuite entre commerces", async (t) => {
+  const browser = await fixture(t),
+    one = browser(),
+    other = browser();
+  await one("demo", {});
+  await other("demo", {});
+  const dashboard = await one("dashboard");
+  assert.equal(dashboard.events.length, 5);
+  const first = await one("history", { filter: "visit" });
+  const next = await one("history", { filter: "visit", page: 1 });
+  assert.equal(next.rows.length, 10);
+  assert.ok(
+    first.rows.every(
+      (r) => r.type === "visit" && !next.rows.some((n) => n.id === r.id),
+    ),
+  );
+  assert.equal(
+    first.total,
+    dashboard.counts
+      .filter((c) => c.type === "visit")
+      .reduce((n, c) => n + c.n, 0),
+  );
+  assert.equal(
+    (await other("history", { member: first.rows[0].member })).total,
+    0,
+  );
 });

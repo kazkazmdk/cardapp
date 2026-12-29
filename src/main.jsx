@@ -25,6 +25,7 @@ import {
 import "@fontsource-variable/dm-sans";
 import "./style.css";
 import "./brand.css";
+import { Team, Counter } from "./team";
 import { Auth, authRoutes, Security, Billing } from "./account";
 import { Customer } from "./customer";
 import {
@@ -42,7 +43,7 @@ import {
   date,
 } from "./ui";
 import { Overview, Records, CardBox } from "./dashboard";
-import { Campaign, Editor, Share, Scanner, Member } from "./actions";
+import { Campaign, Editor, Share, Scanner, Profile } from "./actions";
 
 const pages = {
   home: ["Vue d’ensemble", LayoutDashboard],
@@ -131,7 +132,15 @@ function SettingsPage({ data, finish, open, logout }) {
             </>
           )}
         </section>
-        {!shop.demo && <Security />}
+        {!shop.demo && (
+          <>
+            <Team
+              staff={data.staff}
+              refresh={() => finish("Accès mis à jour")}
+            />
+            <Security />
+          </>
+        )}
         <section className="panel stack padded">
           <h2>Cartes mobiles</h2>
           <div className="row">
@@ -195,7 +204,7 @@ function Help() {
   );
 }
 function Workspace({ data, refresh }) {
-  const { shop, cards, campaigns, people } = data;
+  const { shop, cards, campaigns } = data;
   const current = () =>
     Object.hasOwn(pages, location.hash.slice(1))
       ? location.hash.slice(1)
@@ -295,7 +304,6 @@ function Workspace({ data, refresh }) {
   }
   const props = { data, open, close, finish, refresh };
   const card = cards.find((c) => c.id === modal?.id);
-  const m = people.get(modal?.id);
   return (
     <div className={"app " + (side ? "show-side" : "")}>
       {side && (
@@ -521,7 +529,7 @@ function Workspace({ data, refresh }) {
       )}
       {modal?.type === "share" && card && <Share {...props} card={card} />}
       {modal?.type === "scan" && <Scanner {...props} />}
-      {modal?.type === "member" && m && <Member {...props} member={m} />}
+      {modal?.type === "member" && <Profile {...props} id={modal.id} />}
       {modal?.type === "campaign" && (
         <Campaign
           {...props}
@@ -557,12 +565,11 @@ function Merchant() {
       result.templates = await catalogue;
       if (!result.templates)
         throw Error("Modèles indisponibles. Rechargez la page.");
-      const recent = new Map();
-      for (const e of result.events)
-        if (e.type === "visit" && !recent.has(e.member))
-          recent.set(e.member, e.time);
-      for (const m of result.members) m.last = recent.get(m.id) || m.joined;
-      result.people = new Map(result.members.map((m) => [m.id, m]));
+      if (result.shop.role === "staff") {
+        set(result);
+        fail("");
+        return;
+      }
       set(result);
       fail("");
     } catch (e) {
@@ -591,6 +598,8 @@ function Merchant() {
         <Button onClick={() => location.reload()}>Réessayer</Button>
       </main>
     );
+  if (data?.shop.role === "staff")
+    return <Counter data={data} refresh={refresh} />;
   return data ? (
     <Workspace key={data.shop.email || "demo"} data={data} refresh={refresh} />
   ) : (

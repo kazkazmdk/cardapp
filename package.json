@@ -10,7 +10,13 @@
     "dev": "node server.js --dev",
     "build": "vite build",
     "start": "node server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "backup": "node scripts/storage.js backup",
+    "restore": "node scripts/storage.js restore",
+    "preflight": "node --env-file-if-exists=.env.production scripts/preflight.js",
+    "cloudflare:check": "npm run build && node scripts/cloudflare.js --check && wrangler deploy --dry-run --config .cloudflare/check/wrangler.json",
+    "cloudflare:build": "npm run build && node --env-file=.env.public scripts/cloudflare.js && wrangler deploy --dry-run --config .cloudflare/release/wrangler.json",
+    "bench": "node scripts/bench.js"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^6.0.1",
@@ -31,6 +37,7 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^6.4.0",
     "prettier": "^3.10.3",
-    "vite": "^8.4.6"
+    "vite": "^8.4.6",
+    "wrangler": "^4.177.0"
   }
 }

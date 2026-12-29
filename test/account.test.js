@@ -13,8 +13,8 @@ const shop = {
 };
 const anonymous = { authenticated: false, demo: false };
 const loggedIn = { authenticated: true, demo: false };
-async function setup(t) {
-  const app = createApp(":memory:");
+async function setup(t, send) {
+  const app = createApp(":memory:", false, undefined, send);
   const db = app.locals.db;
   const server = app.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -23,14 +23,14 @@ async function setup(t) {
     db.close();
   });
   function browser() {
-    let cookie = "";
+    const jar = new Map();
     return async (path, body, status = 200, method = body ? "POST" : "GET") => {
       const res = await fetch(
         "http://127.0.0.1:" + server.address().port + "/api/" + path,
         {
           method,
           headers: {
-            cookie,
+            cookie: [...jar.values()].join("; "),
             "content-type": "application/json",
             "x-cardapp": "1",
           },
@@ -45,7 +45,7 @@ async function setup(t) {
       const next = res.headers.get("set-cookie");
       if (next) {
         assert.match(next, /HttpOnly/);
-        cookie = next.split(";")[0];
+        jar.set(next.split("=")[0], next.split(";")[0]);
       }
       return res.json();
     };
@@ -198,7 +198,8 @@ test("Les espaces de démonstration sont isolés et expirent même sur les route
   await one("demo", {});
   await two("demo", {});
   assert.deepEqual(await one("session"), { authenticated: true, demo: true });
-  const { cards, members, wallets } = await one("dashboard");
+  const { cards, wallets } = await one("dashboard");
+  const { rows: members } = await one("clients", {});
   assert.deepEqual(wallets, { apple: false, google: false });
   const card = cards[0].id;
   const mid = members[0].id;
@@ -243,4 +244,126 @@ test("Connexion et création du premier code pour les anciens comptes", async (t
   const { recoveryCode } = await a("recovery", shop);
   await a("reset", { email: shop.email, password: randomUUID(), recoveryCode });
   assert.deepEqual(await a("session"), loggedIn);
+});
+
+test("Codes e-mail limités, liés à leur finalité et consommés une fois", async (t) => {
+  let sent;
+  const { browser, db } = await setup(t, async (msg) => {
+    sent = msg;
+  });
+  const owner = browser(),
+    other = browser(),
+    email = shop.email;
+  assert.ok((await owner("auth-options")).verification);
+  await owner("register", shop, 403);
+  await owner("email-code", { email, purpose: "register" });
+  const mailCode = sent.code;
+  assert.match(mailCode, /^[0-9]{8}$/);
+  await owner("email-code", { email, purpose: "register" }, 429);
+  await other("reset-email", { ...shop, mailCode }, 401);
+  await owner("register", { ...shop, mailCode });
+  await other("register", { ...shop, mailCode }, 401);
+  await other("email-code", { email, purpose: "reset" });
+  const first = sent.code;
+  for (let i = 0; i < 5; i++)
+    await other("reset-email", { ...shop, mailCode: "invalid" }, 401);
+  await other("reset-email", { ...shop, mailCode: first }, 401);
+  db.exec("UPDATE mail_codes SET expires=0");
+  await other("email-code", { email, purpose: "reset" });
+  const newLogin = { email, password: randomUUID(), mailCode: sent.code };
+  await other("reset-email", newLogin);
+  await other("reset-email", newLogin, 401);
+  assert.deepEqual(await owner("session"), anonymous);
+  await owner("login", shop, 401);
+  await owner("login", newLogin);
+});
+test("Une erreur d’envoi ne laisse aucun code utilisable", async (t) => {
+  const { db, browser } = await setup(t, async () => {
+    throw Error("provider");
+  });
+  await browser()(
+    "email-code",
+    { email: shop.email, purpose: "register" },
+    503,
+  );
+  assert.equal(db.prepare("SELECT count(*) n FROM mail_codes").get().n, 0);
+});
+test("Caisse nominative, lecture minimale, périmètre et révocation", async (t) => {
+  const { browser, db } = await setup(t);
+  const owner = browser(),
+    cashier = browser(),
+    stranger = browser(),
+    customer = browser();
+  await owner("register", shop);
+  const { id } = await owner("cards", {
+    title: "Salon",
+    kind: "stamp",
+    goal: 2,
+    reward: "Un soin",
+    color: "#123455",
+    symbol: "coffee",
+    active: true,
+    logo: "",
+  });
+  const { id: token } = await customer("join/" + id, {
+    name: "Alex",
+    email: "alex@example.org",
+  });
+  const { member } = await customer("member/" + token);
+  const login = await owner("staff", { name: "Maya" });
+  await cashier("staff/login", login);
+  await stranger("staff/login", login, 401);
+  const desk = await cashier("dashboard");
+  assert.equal(desk.shop.role, "staff");
+  assert.equal(desk.shop.employee, "Maya");
+  assert.deepEqual(Object.keys(desk).sort(), ["cards", "shop"]);
+  assert.ok(!JSON.stringify(desk).includes(shop.email));
+  const m = await cashier("lookup", { code: member.code });
+  assert.deepEqual(Object.keys(m).sort(), [
+    "balance",
+    "card",
+    "code",
+    "joined",
+    "name",
+    "version",
+  ]);
+  for (const route of [
+    "history",
+    "profile",
+    "clients",
+    "staff",
+    "password",
+    "recovery",
+    "reissue",
+    "cards",
+    "campaigns",
+    "checkout",
+  ])
+    await cashier(route, {}, 403);
+  await cashier("shop", {}, 403, "DELETE");
+  await cashier("members", {}, 403, "DELETE");
+  await stranger("demo", {});
+  const other = (await stranger("clients", {})).rows[0];
+  await cashier("lookup", { code: other.code }, 404);
+  await cashier(
+    "operation",
+    { code: other.code, type: "visit", version: other.version },
+    404,
+  );
+  await cashier("operation", {
+    code: m.code,
+    type: "visit",
+    version: m.version,
+  });
+  const { staff } = await owner("dashboard");
+  assert.equal(staff[0].active, 1);
+  assert.equal(
+    db.prepare("SELECT employee FROM events WHERE employee IS NOT NULL").get()
+      .employee,
+    staff[0].id,
+  );
+  await stranger("staff/" + staff[0].id, {}, 403, "DELETE");
+  await owner("staff/" + staff[0].id, {}, 200, "DELETE");
+  await cashier("dashboard", null, 401);
+  assert.equal((await customer("member/" + token)).member.balance, 1);
 });

@@ -1,3 +1,5 @@
+import { gateway } from "./production.js";
+import { createHash, randomBytes } from "node:crypto";
 import { publicOrigin, secureOrigin } from "./config.js";
 import express from "express";
 import helmet from "helmet";
@@ -5,7 +7,7 @@ import { rateLimit } from "express-rate-limit";
 import { billing } from "./billing.js";
 import { accounts } from "./account.js";
 import { z } from "zod";
-import { open, id, day, atomic, enroll } from "./database.js";
+import { open, id, day, atomic, enroll, code } from "./database.js";
 import { wallets, apple, google } from "./wallet.js";
 
 const text = (max) => z.string().trim().min(1).max(max);
@@ -39,7 +41,12 @@ const fail = (status, message) => {
   throw Object.assign(new Error(message), { status, show: true });
 };
 const missing = () => fail(404, "Élément introuvable.");
-export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
+export function createApp(
+  file = "data/cardapp.sqlite",
+  dev = false,
+  provider,
+  send,
+) {
   const app = express(),
     db = open(file);
   app.locals.db = db;
@@ -47,6 +54,15 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
   const all = (sql, ...params) => db.prepare(sql).all(...params);
   const run = (sql, ...params) => db.prepare(sql).run(...params);
   app.disable("x-powered-by");
+  app.get("/healthz", (req, res) => {
+    const ok = app.locals.backupHealthy !== false && get("SELECT 1 AS ok").ok;
+    res
+      .status(ok ? 200 : 503)
+      .set("Cache-Control", "no-store")
+      .json({ ok: !!ok });
+  });
+  if (process.env.NODE_ENV === "production")
+    app.use(gateway(process.env.GATEWAY_SECRET));
   app.use(
     helmet({
       contentSecurityPolicy: dev
@@ -110,7 +126,7 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
       message: { error: "Trop de tentatives. Réessayez dans une minute." },
     });
   const authLimit = limit(20);
-  accounts(app, { db, get, run, fail, authLimit, payments });
+  accounts(app, { db, get, run, fail, authLimit, payments, send });
   const walletAccess = (demo) =>
     demo ? { apple: false, google: false } : wallets;
   function publicCard(key) {
@@ -147,10 +163,24 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
       demo,
     };
   }
+  const digest = (value) => createHash("sha256").update(value).digest("hex");
+  function canDelete(req, m) {
+    const proof = req.headers.cookie
+      ?.split(/; */)
+      .find((pair) => pair.startsWith("remove_" + m.card + "="))
+      ?.split("=")[1];
+    return !!proof && digest(proof) === m.proof;
+  }
+  const removalCookie = {
+    path: "/api/member",
+    secure: secureOrigin,
+    httpOnly: true,
+    sameSite: "strict",
+  };
   function member(key) {
     return (
       get(
-        "SELECT members.*,cards.title,cards.color FROM members JOIN cards ON cards.id=members.card WHERE members.id=?",
+        "SELECT members.*,cards.title,cards.color FROM members JOIN cards ON cards.id=members.card WHERE members.access=?",
         key,
       ) || missing()
     );
@@ -176,7 +206,22 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
       get("SELECT 1 FROM members WHERE card=? AND email=?", card.id, data.email)
     )
       fail(409, "Une carte existe déjà. Demandez votre lien au commerçant.");
-    const key = atomic(db, () => enroll(db, card.id, data.name, data.email));
+    const proof = randomBytes(32).toString("hex");
+    const key = atomic(db, () => {
+      const memberId = enroll(db, card.id, data.name, data.email);
+      const access = id();
+      run(
+        "UPDATE members SET access=?,proof=? WHERE id=?",
+        access,
+        digest(proof),
+        memberId,
+      );
+      return access;
+    });
+    res.cookie("remove_" + card.id, proof, {
+      ...removalCookie,
+      maxAge: 180 * day,
+    });
     res.json({ id: key });
   });
   app.get("/api/member/:id", (req, res) => {
@@ -192,7 +237,8 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
         m.id,
       ).time || m.joined;
     res.json({
-      member: { id: m.id, code: m.code, name: m.name, balance: m.balance },
+      canDelete: canDelete(req, m),
+      member: { id: m.access, code: m.code, name: m.name, balance: m.balance },
       card: {
         ...displayCard(card),
         booking: card.booking,
@@ -222,12 +268,20 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
     });
   });
   app.delete("/api/member/:id", (req, res) => {
-    run("DELETE FROM members WHERE id=?", req.params.id);
+    const m = member(req.params.id);
+    if (!canDelete(req, m))
+      fail(
+        403,
+        "Utilisez le navigateur d’inscription ou contactez votre commerce.",
+      );
+    run("DELETE FROM members WHERE id=?", m.id);
+    res.clearCookie("remove_" + m.card, removalCookie);
     res.json({ ok: true });
   });
   app.get("/api/wallet/:id/:provider", (req, res) => {
     const m = member(req.params.id);
     if (publicCard(m.card).demo) missing();
+    m.id = m.access;
     if (req.params.provider === "apple" && wallets.apple)
       return res
         .type("application/vnd.apple.pkpass")
@@ -239,22 +293,174 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
   });
   app.use("/api", (req, res, next) => {
     if (!req.shop) fail(401, "Connexion requise.");
+    if (
+      req.shop.employee &&
+      !(req.method === "GET" && req.path === "/dashboard") &&
+      !(req.method === "POST" && ["/operation", "/lookup"].includes(req.path))
+    )
+      fail(403, "Accès réservé au responsable.");
     next();
   });
   payments.routes(app, limit(12));
+  app.post("/api/lookup", limit(45), (req, res) => {
+    const value = z
+      .string()
+      .regex(/^[A-F0-9]{12}$/)
+      .parse(req.body?.code);
+    const m = get(
+      "SELECT members.id,members.name,code,version,balance,card,joined FROM members JOIN cards ON cards.id=members.card WHERE code=? AND cards.shop=?",
+      value,
+      req.shop.id,
+    );
+    if (!m) missing();
+    if (req.shop.employee) delete m.id;
+    res.json(m);
+  });
+  function ownedMember(req) {
+    const key = text(40).parse(req.body?.id);
+    return (
+      get(
+        "SELECT members.id FROM members JOIN cards ON cards.id=members.card WHERE members.id=? AND cards.shop=?",
+        key,
+        req.shop.id,
+      ) || missing()
+    );
+  }
+  app.post("/api/profile", (req, res) => {
+    const { id } = ownedMember(req);
+    const member = get(
+      "SELECT id,access,card,code,name,email,balance,version,joined FROM members WHERE id=?",
+      id,
+    );
+    const events = all(
+      "SELECT id,type,amount,time FROM events WHERE member=? ORDER BY time DESC,id DESC LIMIT 4",
+      id,
+    );
+    res.json({ member, events });
+  });
+  const memberList = `SELECT m.id,m.code,m.card,m.name,m.email,m.balance,m.version,m.joined,
+      coalesce((SELECT max(time) FROM events WHERE member=m.id AND type='visit'),m.joined) AS last
+      FROM members m JOIN cards ON cards.id=m.card WHERE cards.shop=?`;
+  app.post("/api/clients", (req, res) => {
+    const { q, filter, page, exportAll } = z
+      .object({
+        q: z.string().trim().max(254).default(""),
+        filter: text(40).default("all"),
+        page: z.int().min(0).max(10000000).default(0),
+        exportAll: z.boolean().default(false),
+      })
+      .parse(req.body);
+    let query = memberList;
+    const args = [req.shop.id];
+    if (filter === "sleep") {
+      query += " AND last<=?";
+      args.push(Date.now() - 30 * day);
+    } else if (filter !== "all") {
+      query += " AND m.card=?";
+      args.push(filter);
+    }
+    if (q) {
+      query +=
+        " AND instr(lower(m.name||' '||m.email||' '||m.code),lower(?))>0";
+      args.push(q);
+    }
+    const ordered = query + " ORDER BY joined DESC,m.id";
+    if (exportAll) return res.json({ rows: all(ordered, ...args) });
+    res.json({
+      total: get("SELECT count(*) n FROM (" + query + ")", ...args).n,
+      rows: all(ordered + " LIMIT 10 OFFSET ?", ...args, page * 10),
+    });
+  });
+  app.post("/api/reissue", (req, res) => {
+    const m = ownedMember(req);
+    run(
+      "UPDATE members SET access=?,code=?,proof=NULL,version=version+1 WHERE id=?",
+      id(),
+      code(),
+      m.id,
+    );
+    res.json({ ok: true });
+  });
+  app.delete("/api/members", (req, res) => {
+    run("DELETE FROM members WHERE id=?", ownedMember(req).id);
+    res.json({ ok: true });
+  });
+  const historyFrom =
+    " FROM events e JOIN members m ON m.id=e.member JOIN cards c ON c.id=m.card WHERE c.shop=?";
+  app.post("/api/history", (req, res) => {
+    const { q, filter, page, member } = z
+      .object({
+        q: z.string().trim().max(254).default(""),
+        filter: z.enum(["all", "join", "visit", "reward"]).default("all"),
+        page: z.int().min(0).max(10000000).default(0),
+        member: text(40).optional(),
+      })
+      .parse(req.body);
+    let from = historyFrom;
+    const args = [req.shop.id];
+    if (member) {
+      from += " AND e.member=?";
+      args.push(member);
+    }
+    if (filter !== "all") {
+      from += " AND e.type=?";
+      args.push(filter);
+    }
+    if (q) {
+      from += " AND instr(lower(m.name||' '||m.email||' '||m.code),lower(?))>0";
+      args.push(q);
+    }
+    res.json({
+      total: get("SELECT count(*) n" + from, ...args).n,
+      rows: all(
+        "SELECT e.*,m.name,m.card" +
+          from +
+          " ORDER BY e.time DESC,e.id DESC LIMIT 10 OFFSET ?",
+        ...args,
+        page * 10,
+      ),
+    });
+  });
   app.get("/api/dashboard", (req, res) => {
     const { id, name, owner, email, demo, booking, review } = req.shop;
     const cards = all(
       "SELECT * FROM cards WHERE shop=? ORDER BY rowid DESC",
       id,
     );
-    const members = all(
-      "SELECT members.* FROM members JOIN cards ON cards.id=members.card WHERE cards.shop=? ORDER BY joined DESC",
+    if (req.shop.employee) {
+      const employee = get(
+        "SELECT name FROM staff WHERE id=?",
+        req.shop.employee,
+      );
+      return res.json({
+        shop: { name, role: "staff", employee: employee.name },
+        cards,
+      });
+    }
+    const staff = all(
+      "SELECT id,name,expires,invitation IS NOT NULL AS pending, EXISTS(SELECT 1 FROM sessions WHERE employee=staff.id AND sessions.expires>?) AS active FROM staff WHERE shop=? ORDER BY rowid DESC",
+      Date.now(),
       id,
     );
+    for (const card of cards)
+      card.locked = !!get(
+        "SELECT 1 FROM members WHERE card=? LIMIT 1",
+        card.id,
+      );
     const events = all(
-      "SELECT events.* FROM events JOIN members ON members.id=events.member JOIN cards ON cards.id=members.card WHERE cards.shop=? ORDER BY time DESC,events.id DESC",
+      "SELECT e.*,m.name,m.card" +
+        historyFrom +
+        " ORDER BY e.time DESC,e.id DESC LIMIT 5",
       id,
+    );
+    const now = Date.now();
+    const counts = all(
+      "SELECT e.type,CAST((?-e.time)/86400000 AS INTEGER) age,count(*) n" +
+        historyFrom +
+        " AND e.time>? GROUP BY e.type,age",
+      now,
+      id,
+      now - 180 * day,
     );
     const campaigns = all(
       "SELECT campaigns.* FROM campaigns JOIN cards ON cards.id=campaigns.card WHERE cards.shop=? ORDER BY created DESC",
@@ -262,9 +468,10 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
     );
     res.json({
       shop: { name, owner, email, demo, booking, review },
+      staff,
+      counts,
       billing: payments.status(req.shop),
       cards,
-      members,
       events,
       campaigns,
       wallets: walletAccess(demo),
@@ -336,7 +543,7 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
     );
     res.json({ ok: true });
   });
-  app.post("/api/operation", (req, res) => {
+  app.post("/api/operation", limit(120), (req, res) => {
     const a = z
       .object({
         code: text(12),
@@ -360,11 +567,12 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
         m.id,
       );
       run(
-        "INSERT INTO events(member,type,amount,time) VALUES(?,?,?,?)",
+        "INSERT INTO events(member,type,amount,time,employee) VALUES(?,?,?,?,?)",
         m.id,
         a.type,
         delta,
         Date.now(),
+        req.shop.employee,
       );
     });
     res.json({ ok: true });
@@ -408,7 +616,7 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
       return res
         .status(400)
         .json({ error: "Vérifiez les champs du formulaire." });
-    if (!err.show && !err.status) console.error(err.message);
+    if (!err.show && !err.status) console.error("Erreur interne CardApp");
     res.status(err.status || 500).json({
       error: err.show ? err.message : "Impossible de traiter la demande.",
     });

@@ -1,3 +1,4 @@
+import { mailChallenges } from "./mail.js";
 import { secureOrigin } from "./config.js";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
@@ -14,6 +15,7 @@ const passwordSchema = z.string().min(10).max(128);
 const auth = z.object({
   email: z.email().max(254).toLowerCase(),
   password: passwordSchema,
+  mailCode: z.string().max(8).optional(),
 });
 const credential = z.object({ password: passwordSchema });
 const businessField = z.string().trim().min(1).max(56);
@@ -40,10 +42,18 @@ async function matches(value, stored) {
   return timingSafeEqual(key, Buffer.from(expected, "hex")) && Boolean(stored);
 }
 
-export function accounts(app, { db, get, run, fail, authLimit, payments }) {
+export function accounts(
+  app,
+  { db, get, run, fail, authLimit, payments, send },
+) {
+  const mail = mailChallenges(app, { get, run, authLimit, fail }, send);
+  if (mail.enabled)
+    run(
+      "DELETE FROM sessions WHERE shop IN (SELECT id FROM shops WHERE demo=0 AND verified=0)",
+    );
   function signedIn(req) {
     return get(
-      "SELECT shops.* FROM sessions JOIN shops ON shops.id=sessions.shop WHERE token=? AND expires>? AND (demo=0 OR created>?)",
+      "SELECT shops.*,sessions.employee FROM sessions JOIN shops ON shops.id=sessions.shop WHERE token=? AND expires>? AND (demo=0 OR created>?)",
       req.token,
       Date.now(),
       Date.now() - day,
@@ -63,19 +73,20 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
   });
 
   // Issue inside the same transaction that changes the credentials.
-  function issue(req, shop, demo = false) {
+  function issue(req, shop, demo = false, employee = null) {
     const token = randomBytes(32).toString("hex");
-    const maxAge = demo ? day : 30 * day;
+    const maxAge = employee ? day / 3 : demo ? day : 30 * day;
     run(
       "DELETE FROM sessions WHERE token=? OR expires<=?",
       req.token,
       Date.now(),
     );
     run(
-      "INSERT INTO sessions VALUES (?,?,?)",
+      "INSERT INTO sessions(token,shop,expires,employee) VALUES (?,?,?,?)",
       digest(token),
       shop,
       Date.now() + maxAge,
+      employee,
     );
     return { token, maxAge };
   }
@@ -117,6 +128,7 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
     const a = auth
       .extend({ owner: businessField, name: businessField })
       .parse(req.body);
+    if (mail.enabled) mail.verify(a.email, "register", a.mailCode);
     const password = await encode(a.password);
     const recoveryCode = secret();
     const shop = id();
@@ -124,7 +136,7 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
       if (get("SELECT id FROM shops WHERE email=?", a.email))
         fail(409, "Adresse déjà utilisée. Connectez-vous.");
       run(
-        "INSERT INTO shops(id,name,owner,email,password,recovery_hash,demo,created) VALUES(?,?,?,?,?,?,0,?)",
+        "INSERT INTO shops(id,name,owner,email,password,recovery_hash,demo,created,verified) VALUES(?,?,?,?,?,?,0,?,?)",
         shop,
         a.name,
         a.owner,
@@ -132,6 +144,7 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
         password,
         recoveryHash(recoveryCode),
         Date.now(),
+        +mail.enabled,
       );
       return issue(req, shop);
     });
@@ -141,10 +154,12 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
   app.post("/api/login", authLimit, async (req, res) => {
     const a = auth.parse(req.body);
     const shop = get(
-      "SELECT id,password FROM shops WHERE email=? AND demo=0",
+      "SELECT id,password,verified FROM shops WHERE email=? AND demo=0",
       a.email,
     );
     const checked = await matches(a.password, shop?.password);
+    if (checked && mail.enabled && !shop.verified)
+      mail.verify(a.email, "login", a.mailCode);
     const session = atomic(db, () => {
       if (
         !checked ||
@@ -155,6 +170,8 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
         )
       )
         fail(401, "Adresse ou mot de passe incorrect.");
+      if (mail.enabled && !shop.verified)
+        run("UPDATE shops SET verified=1 WHERE id=?", shop.id);
       return issue(req, shop.id);
     });
     respond(res, session);
@@ -179,6 +196,12 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
           "Les accès ont déjà été modifiés. Recommencez avec les nouveaux identifiants.",
         );
       run("DELETE FROM sessions WHERE shop=?", shop.id);
+      run(
+        "DELETE FROM mail_codes WHERE email=(SELECT email FROM shops WHERE id=?)",
+        shop.id,
+      );
+      run("UPDATE staff SET invitation=NULL WHERE shop=?", shop.id);
+      if (mail.enabled) run("UPDATE shops SET verified=1 WHERE id=?", shop.id);
       return issue(req, shop.id);
     });
     respond(res, session, recoveryCode);
@@ -189,19 +212,64 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
       .extend({ recoveryCode: z.string().min(1).max(128) })
       .parse(req.body);
     const shop = get(
-      "SELECT id,password,recovery_hash FROM shops WHERE email=? AND demo=0",
+      "SELECT id,password,recovery_hash,verified FROM shops WHERE email=? AND demo=0",
       a.email,
     );
     const supplied = Buffer.from(recoveryHash(a.recoveryCode), "hex");
     const expected = Buffer.from(shop?.recovery_hash || "00".repeat(32), "hex");
     if (!timingSafeEqual(supplied, expected) || !shop?.recovery_hash)
       fail(401, "Adresse ou code de secours incorrect.");
+    if (mail.enabled && !shop.verified)
+      mail.verify(a.email, "reset", a.mailCode);
     rotate(req, res, shop, await encode(a.password));
   });
 
+  app.post("/api/reset-email", authLimit, async (req, res) => {
+    const a = auth.parse(req.body);
+    mail.verify(a.email, "reset", a.mailCode);
+    const shop = get(
+      "SELECT * FROM shops WHERE email=? AND demo=0 AND verified=1",
+      a.email,
+    );
+    if (!shop) fail(401, "Aucun compte vérifié pour cette adresse.");
+    rotate(req, res, shop, await encode(a.password));
+  });
+  app.post("/api/staff/login", authLimit, (req, res) => {
+    const hash = recoveryHash(
+      z.string().min(1).max(128).parse(req.body?.invitation),
+    );
+    const session = atomic(db, () => {
+      const member = get(
+        "SELECT id,shop FROM staff WHERE invitation=? AND expires>?",
+        hash,
+        Date.now(),
+      );
+      if (!member) fail(401, "Invitation expirée ou déjà utilisée.");
+      run("UPDATE staff SET invitation=NULL WHERE id=?", member.id);
+      return issue(req, member.shop, false, member.id);
+    });
+    respond(res, session);
+  });
+  app.post("/api/staff", authLimit, requireOwner, (req, res) => {
+    const name = businessField.parse(req.body?.name);
+    const invitation = secret();
+    run(
+      "INSERT INTO staff VALUES(?,?,?,?,?)",
+      id(),
+      req.shop.id,
+      name,
+      recoveryHash(invitation),
+      Date.now() + day,
+    );
+    res.json({ invitation });
+  });
+  app.delete("/api/staff/:id", requireOwner, (req, res) => {
+    run("DELETE FROM staff WHERE shop=? AND id=?", req.shop.id, req.params.id);
+    res.json({ ok: true });
+  });
   function requireOwner(req, res, next) {
     if (!req.shop) fail(401, "Connexion requise.");
-    if (req.shop.demo)
+    if (req.shop.employee || req.shop.demo)
       fail(403, "Cette action nécessite un compte commerçant.");
     next();
   }
@@ -237,6 +305,7 @@ export function accounts(app, { db, get, run, fail, authLimit, payments }) {
     await payments.removeShop(req.shop.id, () =>
       atomic(db, () => {
         recheck(req);
+        run("DELETE FROM mail_codes WHERE email=?", req.shop.email);
         run("DELETE FROM shops WHERE id=? AND demo=0", req.shop.id);
       }),
     );

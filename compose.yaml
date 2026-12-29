@@ -1,0 +1,33 @@
+services:
+  api:
+    build: .
+    env_file: .env.production
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_FILE: /var/lib/cardapp/db/cardapp.sqlite
+      BACKUP_DIR: /var/lib/cardapp/backups
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=32m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - database:/var/lib/cardapp/db
+      - snapshots:/var/lib/cardapp/backups
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    env_file: .env.tunnel
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  database:
+  snapshots:
