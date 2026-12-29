@@ -18,7 +18,13 @@ function Join({ card }) {
   const { run, error, busy } = useTask();
   const [saved, setSaved] = useState(null);
   useEffect(() => {
-    const key = localStorage.getItem("member-" + card.id);
+    let key;
+    try {
+      key = localStorage.getItem("member-" + card.id);
+    } catch {
+      return;
+    }
+
     if (key)
       api("member/" + key)
         .then(() => setSaved(key))
@@ -77,7 +83,10 @@ function Join({ card }) {
           </label>
           <small>
             {card.business} utilise ces informations pour gérer votre fidélité.
-            Vous pourrez effacer votre carte et son historique à tout moment.
+            Vous pourrez effacer votre carte et son historique à tout moment.{" "}
+            <a href="/confidentialite" target="_blank" rel="noreferrer">
+              <u>Confidentialité</u>
+            </a>
           </small>
           <Notice error={error} />
           <Button disabled={busy}>
@@ -181,8 +190,11 @@ function Personal({ data }) {
           )
             run(async () => {
               await api("member/" + m.id, "DELETE");
-              localStorage.removeItem("member-" + c.id);
-              location.replace("/rejoindre/" + c.id);
+              try {
+                localStorage.removeItem("member-" + c.id);
+              } finally {
+                location.replace("/rejoindre/" + c.id);
+              }
             });
         }}
       >

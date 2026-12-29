@@ -176,16 +176,16 @@ function Chart({ stats, now }) {
           </div>
         ))}
         <svg viewBox="0 0 600 200" preserveAspectRatio="none">
-          <Gradient id="area" color="#7651ff" />
+          <Gradient id="area" color="#2543ed" />
           <path d={path + " V200 H0Z"} fill="url(#area)" />
           <path
             d={curve(prev, 600, 200, max)}
-            stroke="#bdb2fa"
+            stroke="#aebbf1"
             strokeWidth="2.1"
             strokeDasharray="5 6"
             fill="none"
           />
-          <path d={path} stroke="#7049f5" strokeWidth="3" fill="none" />
+          <path d={path} stroke="#2543ed" strokeWidth="3" fill="none" />
         </svg>
         <div className="xlabels">
           {Array.from({ length: n }, (_, j) => (
@@ -404,13 +404,11 @@ export function Records({ data, open, clients }) {
     </section>
   );
 }
-export function CardBox({ card, open, options, choose }) {
+export function CardBox({ card, open, options, choose, canEnroll = true }) {
   return (
     <section className="panel card-box">
       <div className="row">
-        <h2>
-          {options ? "Ma carte" : card.active ? "Carte active" : "En pause"}
-        </h2>
+        <h2>{options ? "Ma carte" : card.title}</h2>
         {options && options.length > 1 ? (
           <Select
             small
@@ -420,9 +418,13 @@ export function CardBox({ card, open, options, choose }) {
             onChange={choose}
           />
         ) : (
-          <span className={"active-pill " + (card.active ? "" : "paused")}>
+          <span
+            className={
+              "active-pill " + (card.active && canEnroll ? "" : "paused")
+            }
+          >
             <i />
-            {card.active ? "Active" : "En pause"}
+            {!canEnroll ? "Pro requis" : card.active ? "Active" : "En pause"}
           </span>
         )}
       </div>
@@ -438,7 +440,12 @@ export function CardBox({ card, open, options, choose }) {
         <Button
           variant="tint"
           icon={Share2}
-          disabled={!card.active}
+          disabled={!card.active || !canEnroll}
+          title={
+            !canEnroll
+              ? "La formule Pro est nécessaire pour rouvrir les inscriptions."
+              : undefined
+          }
           onClick={() => open("share", card.id)}
         >
           Partager
@@ -474,7 +481,7 @@ export function Overview({ data, open, go, days }) {
             kind: "stamp",
             goal: 8,
             symbol: "coffee",
-            color: "#6946ed",
+            color: "#2543ed",
           }}
           sample
         />
@@ -486,19 +493,19 @@ export function Overview({ data, open, go, days }) {
         <Metric
           label="Nouveaux clients"
           icon={Users}
-          color="#714cf0"
+          color="#2543ed"
           data={stats.join}
         />
         <Metric
           label="Visites"
           icon={ScanLine}
-          color="#0eb28d"
+          color="#2543ed"
           data={stats.visit}
         />
         <Metric
           label="Récompenses offertes"
           icon={Gift}
-          color="#f58a39"
+          color="#2543ed"
           data={stats.reward}
         />
       </div>
@@ -509,6 +516,9 @@ export function Overview({ data, open, go, days }) {
           open={open}
           options={cards}
           choose={choose}
+          canEnroll={
+            data.billing.pro || (selected || cards[0].id) === cards.at(-1).id
+          }
         />
       </div>
       <section className="panel recent">

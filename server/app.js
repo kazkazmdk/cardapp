@@ -1,10 +1,10 @@
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
-import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
-import { promisify } from "node:util";
+import { billing } from "./billing.js";
+import { accounts } from "./account.js";
 import { z } from "zod";
-import { open, id, day, atomic, enroll, seed } from "./database.js";
+import { open, id, day, atomic, enroll } from "./database.js";
 import { wallets, apple, google } from "./wallet.js";
 
 const text = (max) => z.string().trim().min(1).max(max);
@@ -16,7 +16,6 @@ const shopSchema = z.object({
   booking: link,
   review: link,
 });
-const auth = z.object({ email, password: z.string().min(10).max(128) });
 const cardSchema = z
   .object({
     title: text(45),
@@ -35,13 +34,11 @@ const cardSchema = z
     active: z.boolean(),
   })
   .refine((c) => c.kind === "point" || c.goal <= 12);
-const hash = promisify(scrypt);
-const digest = (token) => createHash("sha256").update(token).digest("hex");
 const fail = (status, message) => {
   throw Object.assign(new Error(message), { status, show: true });
 };
 const missing = () => fail(404, "Élément introuvable.");
-export function createApp(file = "data/cardapp.sqlite", dev = false) {
+export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
   const app = express(),
     db = open(file);
   app.locals.db = db;
@@ -64,6 +61,8 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
       strictTransportSecurity: false,
     }),
   );
+  const payments = billing({ db, get, run, fail }, provider);
+  payments.webhook(app);
   app.use("/api", express.json({ limit: "220kb" }), (req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     if (
@@ -71,14 +70,6 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
       (!req.is("application/json") || req.get("x-cardapp") !== "1")
     )
       return fail(403, "Requête refusée.");
-    req.token = digest(
-      req.headers.cookie?.match(/(?:^|; *)cardapp=([a-f0-9]+)/)?.[1] || "",
-    );
-    req.shop = get(
-      "SELECT shops.* FROM sessions JOIN shops ON shops.id=sessions.shop WHERE token=? AND expires>?",
-      req.token,
-      Date.now(),
-    );
     next();
   });
   const limit = (n) =>
@@ -90,83 +81,9 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
       message: { error: "Trop de tentatives. Réessayez dans une minute." },
     });
   const authLimit = limit(20);
-  function session(req, res, shop) {
-    const token = randomBytes(32).toString("hex");
-    const age = shop.demo ? day : 30 * day;
-    run(
-      "DELETE FROM sessions WHERE token=? OR expires<?",
-      req.token,
-      Date.now(),
-    );
-    run("DELETE FROM shops WHERE demo=1 AND created<?", Date.now() - day);
-    run(
-      "INSERT INTO sessions VALUES (?,?,?)",
-      digest(token),
-      shop.id,
-      Date.now() + age,
-    );
-    res.cookie("cardapp", token, {
-      httpOnly: true,
-      sameSite: "lax",
-      secure: process.env.PUBLIC_URL?.startsWith("https://") || false,
-      maxAge: age,
-    });
-    res.json({ ok: true });
-  }
-  app.post(
-    "/api/demo",
-    (req, res, next) =>
-      req.shop ? res.json({ ok: true }) : authLimit(req, res, next),
-    (req, res) => {
-      const shop = id();
-      atomic(db, () => {
-        run(
-          "INSERT INTO shops(id,name,owner,demo,created) VALUES(?,?,?,1,?)",
-          shop,
-          "Maison Moka",
-          "Camille Martin",
-          Date.now(),
-        );
-        seed(db, shop);
-      });
-      session(req, res, { id: shop, demo: 1 });
-    },
-  );
-  app.post("/api/register", authLimit, async (req, res) => {
-    const a = auth.extend({ owner: text(56), name: text(56) }).parse(req.body);
-    const salt = randomBytes(16).toString("hex");
-    const password =
-      salt + ":" + (await hash(a.password, salt, 64)).toString("hex");
-    const shop = id();
-    if (get("SELECT id FROM shops WHERE email=?", a.email))
-      fail(409, "Adresse déjà utilisée. Connectez-vous.");
-    run(
-      "INSERT INTO shops(id,name,owner,email,password,demo,created) VALUES(?,?,?,?,?,0,?)",
-      shop,
-      a.name,
-      a.owner,
-      a.email,
-      password,
-      Date.now(),
-    );
-    session(req, res, { id: shop });
-  });
-  app.post("/api/login", authLimit, async (req, res) => {
-    const a = auth.parse(req.body);
-    const shop = get("SELECT * FROM shops WHERE email=?", a.email);
-    const [salt, value] = shop?.password.split(":") || [
-      "unknown",
-      "00".repeat(64),
-    ];
-    const data = await hash(a.password, salt, 64);
-    if (!timingSafeEqual(data, Buffer.from(value, "hex")) || !shop)
-      fail(401, "Adresse ou mot de passe incorrect.");
-    session(req, res, shop);
-  });
-  app.post("/api/logout", (req, res) => {
-    run("DELETE FROM sessions WHERE token=?", req.token);
-    res.clearCookie("cardapp").json({ ok: true });
-  });
+  accounts(app, { db, get, run, fail, authLimit, payments });
+  const walletAccess = (demo) =>
+    demo ? { apple: false, google: false } : wallets;
   function publicCard(key) {
     return (
       get(
@@ -185,12 +102,14 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
   }
   app.get("/api/join/:card", (req, res) => {
     const card = publicCard(req.params.card);
-    if (!card.active) fail(410, "Les inscriptions sont suspendues.");
+    if (!card.active || !payments.canJoin(card))
+      fail(410, "Les inscriptions sont suspendues.");
     res.json(card);
   });
   app.post("/api/join/:card", limit(60), (req, res) => {
     const card = publicCard(req.params.card);
-    if (!card.active) fail(410, "Les inscriptions sont suspendues.");
+    if (!card.active || !payments.canJoin(card))
+      fail(410, "Les inscriptions sont suspendues.");
     const data = z
       .object({
         name: text(60),
@@ -207,6 +126,11 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
   });
   app.get("/api/member/:id", (req, res) => {
     const m = member(req.params.id);
+    const card = publicCard(m.card);
+    const allowTargeted = payments.status({
+      id: card.shop,
+      demo: card.demo,
+    }).pro;
     const last =
       get(
         "SELECT max(time) AS time FROM events WHERE member=? AND type='visit'",
@@ -214,13 +138,17 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
       ).time || m.joined;
     res.json({
       member: m,
-      card: publicCard(m.card),
-      wallets,
+      card,
+      wallets: walletAccess(card.demo),
       campaigns: all(
         "SELECT * FROM campaigns WHERE card=? AND until>? ORDER BY created DESC",
         m.card,
         Date.now(),
-      ).filter((c) => Date.now() - last >= c.inactive * day),
+      ).filter(
+        (c) =>
+          !c.inactive ||
+          (allowTargeted && Date.now() - last >= c.inactive * day),
+      ),
       events: all(
         "SELECT type,amount,time FROM events WHERE member=? ORDER BY time DESC,id DESC LIMIT 10",
         m.id,
@@ -233,6 +161,7 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
   });
   app.get("/api/wallet/:id/:provider", (req, res) => {
     const m = member(req.params.id);
+    if (publicCard(m.card).demo) missing();
     if (req.params.provider === "apple" && wallets.apple)
       return res
         .type("application/vnd.apple.pkpass")
@@ -246,6 +175,7 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
     if (!req.shop) fail(401, "Connexion requise.");
     next();
   });
+  payments.routes(app, limit(12));
   app.get("/api/dashboard", (req, res) => {
     const { id, name, owner, email, demo, booking, review } = req.shop;
     const cards = all(
@@ -266,11 +196,12 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
     );
     res.json({
       shop: { name, owner, email, demo, booking, review },
+      billing: payments.status(req.shop),
       cards,
       members,
       events,
       campaigns,
-      wallets,
+      wallets: walletAccess(demo),
     });
   });
   app.put("/api/shop", (req, res) => {
@@ -292,6 +223,11 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
     );
   }
   app.post("/api/cards", (req, res) => {
+    if (
+      !payments.status(req.shop).pro &&
+      get("SELECT 1 FROM cards WHERE shop=?", req.shop.id)
+    )
+      fail(402, "Passez à Pro pour créer plusieurs cartes.");
     const a = cardSchema.parse(req.body),
       key = id();
     run(
@@ -378,6 +314,8 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
       })
       .parse(req.body);
     owned(req, a.card);
+    if (a.inactive && !payments.status(req.shop).pro)
+      fail(402, "Le ciblage par inactivité nécessite la formule Pro.");
     run(
       "INSERT INTO campaigns VALUES(?,?,?,?,?,?,?)",
       id(),
@@ -405,11 +343,9 @@ export function createApp(file = "data/cardapp.sqlite", dev = false) {
         .status(400)
         .json({ error: "Vérifiez les champs du formulaire." });
     if (!err.show && !err.status) console.error(err.message);
-    res
-      .status(err.status || 500)
-      .json({
-        error: err.show ? err.message : "Impossible de traiter la demande.",
-      });
+    res.status(err.status || 500).json({
+      error: err.show ? err.message : "Impossible de traiter la demande.",
+    });
   });
   return app;
 }

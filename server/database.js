@@ -25,6 +25,10 @@ export function open(file) {
  CREATE TABLE IF NOT EXISTS events(
  id INTEGER PRIMARY KEY, member TEXT REFERENCES members ON DELETE CASCADE, type TEXT, amount INTEGER, time INTEGER);
  CREATE TABLE IF NOT EXISTS campaigns(id TEXT PRIMARY KEY, card TEXT REFERENCES cards ON DELETE CASCADE,title TEXT, message TEXT, until INTEGER,created INTEGER);
+ CREATE INDEX IF NOT EXISTS demo_expiry ON shops(created) WHERE demo=1;
+ CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires);
+ CREATE INDEX IF NOT EXISTS sessions_shop ON sessions(shop);
+ CREATE INDEX IF NOT EXISTS campaigns_card ON campaigns(card);
  CREATE INDEX IF NOT EXISTS cards_shop ON cards(shop);
  CREATE INDEX IF NOT EXISTS members_card ON members(card);
  CREATE INDEX IF NOT EXISTS events_member ON events(member);
@@ -39,6 +43,18 @@ export function open(file) {
       "ALTER TABLE campaigns ADD COLUMN inactive INTEGER NOT NULL DEFAULT 0",
     );
   }
+  if (
+    !db
+      .prepare("PRAGMA table_info(shops)")
+      .all()
+      .some((column) => column.name === "recovery_hash")
+  ) {
+    db.exec("ALTER TABLE shops ADD COLUMN recovery_hash TEXT");
+  }
+  db.prepare("DELETE FROM shops WHERE demo=1 AND created<=?").run(
+    Date.now() - day,
+  );
+  db.prepare("DELETE FROM sessions WHERE expires<=?").run(Date.now());
   return db;
 }
 export function atomic(db, fn) {
@@ -73,7 +89,7 @@ export function seed(db, shop) {
     "Un café offert",
     8,
     "stamp",
-    "#6946ed",
+    "#2543ed",
     "coffee",
     "",
   );

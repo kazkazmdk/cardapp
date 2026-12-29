@@ -31,12 +31,12 @@ import {
 } from "./ui";
 
 const colors = [
-  "#6946ed",
-  "#3056d3",
-  "#107969",
-  "#da5931",
-  "#bd3670",
-  "#253045",
+  "#2543ed",
+  "#173da7",
+  "#137568",
+  "#be3c1f",
+  "#a6265d",
+  "#212329",
   "#89472b",
 ];
 async function imageData(file) {
@@ -48,25 +48,26 @@ async function imageData(file) {
   canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
   return canvas.toDataURL("image/png");
 }
-const templates = {
-  coffee: ["Un café offert", "#6946ed", 8],
-  scissors: ["Un soin offert", "#253045", 6],
-  pizza: ["Une pizza offerte", "#da5931", 10],
-  flower: ["Un soin offert", "#bd3670", 5],
-  star: ["Une remise de 10 %", "#3056d3", 8],
-  gift: ["Un cadeau offert", "#107969", 6],
+const templateColors = {
+  coffee: colors[0],
+  star: colors[1],
+  gift: colors[2],
+  pizza: colors[3],
+  flower: colors[4],
+  scissors: colors[5],
 };
-export function Editor({ data, card, finish, close }) {
+function startCard({ symbol, goal, reward }) {
+  return { symbol, goal, reward, kind: "stamp", color: templateColors[symbol] };
+}
+export function Editor({ data, card, finish, close, preset, campaign }) {
+  const { metiers } = data.templates;
+  const [template, pick] = useState(preset || metiers[0]);
   const [draft, set] = useState(
     card
       ? { ...card, active: !!card.active }
       : {
           title: data.shop.name.slice(0, 45),
-          reward: "Un café offert",
-          kind: "stamp",
-          goal: 8,
-          symbol: "coffee",
-          color: colors[0],
+          ...startCard(template),
           logo: "",
           active: true,
         },
@@ -84,7 +85,11 @@ export function Editor({ data, card, finish, close }) {
       );
       await finish(
         card ? "Carte enregistrée" : "Carte créée",
-        card ? null : { type: "share", id: result.id },
+        card
+          ? null
+          : campaign
+            ? { type: "campaign", campaign, createdCard: result.id }
+            : { type: "share", id: result.id },
       );
     });
   };
@@ -101,25 +106,18 @@ export function Editor({ data, card, finish, close }) {
               Modèle de départ
               <select
                 aria-label="Modèle de départ"
-                value={draft.symbol}
+                value={template.slug}
                 onChange={(e) => {
-                  const symbol = e.target.value,
-                    [reward, color, goal] = templates[symbol];
-                  change({ reward, color, goal, kind: "stamp", symbol });
+                  const selection = metiers.find(
+                    (m) => m.slug === e.target.value,
+                  );
+                  pick(selection);
+                  change(startCard(selection));
                 }}
               >
-                {Object.keys(templates).map((v, i) => (
-                  <option key={v} value={v}>
-                    {
-                      [
-                        "Café ou boulangerie",
-                        "Barbier ou coiffeur",
-                        "Pizzeria ou snack",
-                        "Institut de beauté",
-                        "Boutique",
-                        "Autre commerce",
-                      ][i]
-                    }
+                {metiers.map((t) => (
+                  <option key={t.slug} value={t.slug}>
+                    {t.label}
                   </option>
                 ))}
               </select>
@@ -258,7 +256,11 @@ export function Editor({ data, card, finish, close }) {
           <small>Aperçu avec un solde d’exemple</small>
           <Notice error={error} />
           <Button disabled={busy} icon={Check}>
-            {card ? "Enregistrer" : "Créer et partager"}
+            {card
+              ? "Enregistrer"
+              : campaign
+                ? "Créer et préparer l’offre"
+                : "Créer et partager"}
           </Button>
         </div>
       </form>
@@ -277,19 +279,36 @@ export function Share({ card, close }) {
   }
   return (
     <Modal title="Partager la carte" close={close}>
-      <div className="stack centered share">
+      <div className="stack centered share" style={{ "--tone": card.color }}>
+        <div className="poster-only">
+          {card.logo && <img src={card.logo} alt="" />}
+          <strong>{card.title}</strong>
+          <h1>
+            Votre carte <em>de fidélité.</em>
+          </h1>
+          <h2>
+            {card.reward} {card.kind === "stamp" ? "après" : "dès"} {card.goal}{" "}
+            {card.kind === "stamp" ? "visites" : "points"}
+          </h2>
+        </div>
         <div className="qrbox">
           <QRCodeSVG ref={qr} value={url} size={190} level="M" marginSize={3} />
         </div>
-        <h2>{card.title}</h2>
+        <h2 className="screen-only">{card.title}</h2>
         <p>Scannez ce QR code pour rejoindre le programme de fidélité.</p>
+        <div className="poster-only">
+          <span>
+            Gardez la carte dans vos favoris et présentez-la à chaque passage.
+          </span>
+          <small>Sans application à installer · CardApp</small>
+        </div>
         <CopyLink url={url} />
         <div className="buttons">
           <Button variant="light" icon={Download} onClick={download}>
             Télécharger
           </Button>
           <Button variant="light" icon={Printer} onClick={() => window.print()}>
-            Imprimer
+            Imprimer l’affiche
           </Button>
         </div>
         <a className="textbtn" href={url} target="_blank" rel="noopener">
@@ -571,7 +590,9 @@ export function Member({ data, member: m, close, finish }) {
     </Modal>
   );
 }
-export function Campaign({ data, close, finish }) {
+export function Campaign({ data, close, finish, preset, createdCard }) {
+  const [model, choose] = useState(preset);
+  const free = !data.billing.pro;
   const { run, error, busy } = useTask();
   return (
     <Modal title="Nouvelle campagne" close={close}>
@@ -586,7 +607,10 @@ export function Campaign({ data, close, finish }) {
               inactive: Number(a.inactive),
               days: Number(a.days),
             });
-            await finish("Campagne publiée");
+            await finish(
+              "Campagne publiée",
+              createdCard ? { type: "share", id: createdCard } : null,
+            );
           });
         }}
       >
@@ -595,8 +619,26 @@ export function Campaign({ data, close, finish }) {
           SMS ou e-mail ne sera envoyé.
         </p>
         <label>
+          Modèle de campagne
+          <select
+            value={model?.slug || ""}
+            onChange={(e) =>
+              choose(
+                data.templates.campaigns.find((t) => t.slug === e.target.value),
+              )
+            }
+          >
+            <option value="">Message libre</option>
+            {data.templates.campaigns.map((t) => (
+              <option key={t.slug} value={t.slug}>
+                {t.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           Carte
-          <select name="card">
+          <select name="card" defaultValue={createdCard}>
             {data.cards.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.title}
@@ -604,47 +646,60 @@ export function Campaign({ data, close, finish }) {
             ))}
           </select>
         </label>
-        <label>
-          Destinataires
-          <select name="inactive">
-            <option value="0">Tous les membres</option>
-            {[7, 14, 21, 30, 60].map((n) => (
-              <option key={n} value={n}>
-                Sans visite depuis {n} jours
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Titre
-          <input
-            required
-            name="title"
-            maxLength={70}
-            placeholder="Les mercredis gourmands"
-          />
-        </label>
-        <label>
-          Message
-          <textarea
-            name="message"
-            rows={4}
-            maxLength={350}
-            required
-            placeholder="Une pâtisserie offerte pour deux cafés achetés le mercredi."
-          />
-        </label>
-        <label>
-          Durée en jours
-          <input
-            name="days"
-            type="number"
-            min="1"
-            max="365"
-            defaultValue="7"
-            required
-          />
-        </label>
+        <div className="stack" key={model?.slug || "free"}>
+          <label>
+            Destinataires
+            <select
+              name="inactive"
+              required
+              defaultValue={free && model?.inactive ? "" : model?.inactive || 0}
+            >
+              {free && !!model?.inactive && (
+                <option value="" disabled>
+                  Choisir les destinataires
+                </option>
+              )}
+              <option value="0">Tous les membres</option>
+              {[7, 14, 21, 30, 60].map((n) => (
+                <option key={n} value={n} disabled={free}>
+                  Sans visite depuis {n} jours{free ? " · Pro" : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Titre
+            <input
+              required
+              name="title"
+              defaultValue={model?.label || ""}
+              maxLength={70}
+              placeholder="Les mercredis gourmands"
+            />
+          </label>
+          <label>
+            Message
+            <textarea
+              name="message"
+              defaultValue={model?.message || ""}
+              rows={4}
+              maxLength={350}
+              required
+              placeholder="Une pâtisserie offerte pour deux cafés achetés le mercredi."
+            />
+          </label>
+          <label>
+            Durée en jours
+            <input
+              name="days"
+              type="number"
+              min="1"
+              max="365"
+              defaultValue={model?.days || 7}
+              required
+            />
+          </label>
+        </div>
         <Notice error={error} />
         <Button icon={Check} disabled={busy}>
           Publier sur les cartes

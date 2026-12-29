@@ -1,0 +1,313 @@
+@font-face {
+  font-family: "Instrument";
+  font-style: italic;
+  font-display: swap;
+  src: url("/fonts/instrument.woff2") format("woff2");
+}
+.auth {
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: 52% 48%;
+  padding: 24px;
+}
+.auth-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 15px 3.5vw;
+  gap: 40px;
+}
+.auth-side > a:last-child {
+  font-size: 13px;
+  color: var(--muted);
+}
+.auth-body {
+  width: min(410px, 100%);
+  margin: auto;
+  align-self: center;
+  gap: 13px;
+}
+.auth h1,
+.pagehead h1 {
+  font-size: clamp(34px, 3.8vw, 60px);
+  letter-spacing: -0.065em;
+  line-height: 1.04;
+  font-weight: 690;
+}
+.auth h1 em,
+.pagehead em {
+  font-family: Instrument, serif;
+  color: var(--primary);
+  font-weight: 400;
+  font-size: 1.18em;
+  letter-spacing: -0.04em;
+}
+.auth p {
+  font-size: 16px;
+  letter-spacing: -0.022em;
+}
+.auth form {
+  margin: 14px 0 6px;
+}
+.auth input:not([type="checkbox"]) {
+  height: 48px;
+  font-size: 16px;
+  padding: 12px 14px;
+}
+.auth form > a {
+  align-self: flex-end;
+  margin-top: -7px;
+}
+.auth form + p {
+  text-align: center;
+  font-size: 14px;
+}
+.auth-body a {
+  color: var(--primary);
+  font-weight: 640;
+}
+.auth a:hover {
+  text-decoration: underline;
+}
+.auth form .primary,
+.auth .rescue > .btn {
+  height: 50px;
+  font-size: 16px;
+  margin-top: 3px;
+}
+.auth-image {
+  background: url("/maison-moka.webp") center center/cover no-repeat;
+  border-radius: 28px;
+}
+.rescue .copy {
+  display: grid;
+  grid-template-columns: 1fr;
+}
+.rescue code {
+  padding: 18px;
+  border: 1px dashed var(--primary);
+  background: var(--tint);
+  font-size: 18px;
+  line-height: 1.6;
+  border-radius: 12px;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: all;
+  text-align: center;
+}
+.access details p {
+  margin-bottom: 0;
+}
+.access .danger {
+  background: #fff0ee;
+}
+.pagehead h1 {
+  font-size: clamp(34px, 3.12vw, 50px);
+}
+.pagehead .head-actions {
+  flex-shrink: 0;
+}
+.demo-link {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  background: #e1fb74;
+  padding: 14px 10px;
+  border-radius: 30px;
+  margin-bottom: 12px;
+}
+.demo-link:hover {
+  background: #d6f44c;
+}
+.metrics {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  gap: 0;
+  overflow: hidden;
+}
+.metrics .metric {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.metric-name > span {
+  width: auto;
+  height: auto;
+}
+.metric-name {
+  gap: 8px;
+  font-weight: 590;
+  letter-spacing: -0.025em;
+}
+.metrics .metric + .metric {
+  border-left: 1px solid var(--border);
+}
+.brand {
+  letter-spacing: -0.055em;
+  font-weight: 780;
+}
+.card-box > .row h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+@media (max-width: 900px) {
+  .auth {
+    display: block;
+    padding: 0;
+  }
+  .auth-image {
+    display: none;
+  }
+  .auth-side {
+    min-height: 100svh;
+    padding: 25px max(5vw, 20px);
+  }
+  .auth h1 {
+    font-size: clamp(38px, 10vw, 56px);
+  }
+  .auth .brand {
+    font-size: 23px;
+  }
+}
+@media (max-width: 570px) {
+  .metrics .metric + .metric {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .metrics .metric {
+    padding: 14px;
+  }
+  .pagehead h1 {
+    font-size: 33px;
+  }
+  .auth-body .btn,
+  .access .btn {
+    font-size: 14px;
+    white-space: normal;
+    height: auto;
+    min-height: 44px;
+  }
+  .auth-side {
+    gap: 30px;
+  }
+  .auth form {
+    gap: 15px;
+  }
+  .auth p {
+    font-size: 15px;
+  }
+}
+
+.poster-only {
+  display: none;
+}
+@media (max-width: 440px) {
+  .share .buttons {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .share .buttons .btn {
+    flex: auto;
+  }
+}
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 13mm;
+  }
+  body:has(.share),
+  :root:has(.share) {
+    background: white;
+    overflow: visible;
+  }
+  .share .screen-only {
+    display: none;
+  }
+  dialog[open]:has(.share) {
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    overflow: visible;
+    border-radius: 0;
+  }
+  dialog:has(.share) .modal-body {
+    padding: 0;
+  }
+  .share {
+    border: 1.2mm solid var(--tone);
+    min-height: 265mm;
+    justify-content: space-evenly;
+    border-radius: 8mm;
+    padding: 12mm 9mm;
+    gap: 6mm;
+    break-inside: avoid;
+  }
+  .poster-only {
+    display: block;
+    width: 100%;
+    text-align: center;
+  }
+  .poster-only strong {
+    font-size: 19pt;
+    letter-spacing: -0.03em;
+    overflow-wrap: anywhere;
+  }
+  .poster-only img {
+    display: block;
+    width: 16mm;
+    height: 16mm;
+    margin: 0 auto 3mm;
+    object-fit: contain;
+  }
+  .poster-only h1 {
+    font-size: 34pt;
+    font-weight: 690;
+    margin: 6mm 0 3mm;
+    letter-spacing: -0.06em;
+    line-height: 1.04;
+  }
+  .poster-only em {
+    font-family: Instrument, serif;
+    color: var(--tone);
+    font-weight: 400;
+    font-size: 1.18em;
+    letter-spacing: -0.04em;
+  }
+  .poster-only h2 {
+    font-size: 17pt;
+    letter-spacing: -0.03em;
+    font-weight: 600;
+    max-width: 95%;
+    margin: auto;
+  }
+  .share .qrbox {
+    padding: 0;
+    border: 0;
+  }
+  .share .qrbox svg {
+    width: 86mm;
+    height: 86mm;
+  }
+  .share p {
+    font-size: 16pt;
+    line-height: 1.2;
+    font-weight: 650;
+    max-width: 130mm;
+    color: var(--ink);
+  }
+  .share span {
+    font-size: 13pt;
+    line-height: 1.3;
+  }
+  .poster-only small {
+    font-size: 11pt;
+    margin-top: 8mm;
+    color: var(--tone);
+  }
+}

@@ -39,7 +39,11 @@ export function apple(m) {
       serialNumber: m.id,
       description: "Carte de fidélité",
       logoText: m.title,
-      backgroundColor: "rgb(85, 52, 200)",
+      backgroundColor: `rgb(${m.color
+        .slice(1)
+        .match(/../g)
+        .map((pair) => parseInt(pair, 16))
+        .join(", ")})`,
       foregroundColor: "rgb(255,255,255)",
       labelColor: "rgb(235,232,255)",
     },

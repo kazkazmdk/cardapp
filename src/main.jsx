@@ -11,7 +11,6 @@ import {
   Coffee,
   ChevronsUpDown,
   ChevronDown,
-  ArrowRight,
   ScanLine,
   CalendarDays,
   Menu,
@@ -21,11 +20,12 @@ import {
   Check,
   Trash2,
   Store,
-  Wallet,
   UserRoundPlus,
 } from "lucide-react";
 import "@fontsource-variable/dm-sans";
 import "./style.css";
+import "./brand.css";
+import { Auth, authRoutes, Security, Billing } from "./account";
 import { Customer } from "./customer";
 import {
   Brand,
@@ -54,70 +54,6 @@ const pages = {
   help: ["Centre d’aide", CircleHelp],
 };
 const go = (p) => (location.hash = p);
-function Auth({ signup = false, close, refresh }) {
-  const [register, set] = useState(signup);
-  const { run, busy, error } = useTask();
-  function submit(e) {
-    e.preventDefault();
-    const a = Object.fromEntries(new FormData(e.target));
-    run(async () => {
-      await api(register ? "register" : "login", "POST", a);
-      go("home");
-      await refresh();
-      close();
-    });
-  }
-  return (
-    <Modal title={register ? "Créer mon espace" : "Connexion"} close={close}>
-      <form className="stack" onSubmit={submit}>
-        {register && (
-          <>
-            <p>
-              Votre commerce démarrera avec un espace vide, séparé de la
-              démonstration.
-            </p>
-            <label>
-              Votre nom
-              <input name="owner" required maxLength={56} />
-            </label>
-            <label>
-              Nom du commerce
-              <input name="name" required maxLength={56} />
-            </label>
-          </>
-        )}
-        <label>
-          Adresse e-mail
-          <input name="email" type="email" required autoComplete="email" />
-        </label>
-        <label>
-          Mot de passe
-          <input
-            name="password"
-            type="password"
-            required
-            minLength={10}
-            maxLength={128}
-            placeholder="10 caractères minimum"
-            autoComplete={register ? "new-password" : "current-password"}
-          />
-        </label>
-        <Notice error={error} />
-        <Button disabled={busy}>
-          {register ? "Créer mon espace" : "Se connecter"}{" "}
-          <ArrowRight size={17} />
-        </Button>
-        <button
-          type="button"
-          className="textbtn"
-          onClick={() => set(!register)}
-        >
-          {register ? "J’ai déjà un compte" : "Créer un compte commerçant"}
-        </button>
-      </form>
-    </Modal>
-  );
-}
 function SettingsPage({ data, finish, open, logout }) {
   const { shop, wallets } = data;
   const { run, error, busy } = useTask();
@@ -172,6 +108,7 @@ function SettingsPage({ data, finish, open, logout }) {
         </Button>
       </form>
       <div className="stack">
+        <Billing billing={data.billing} />
         <section className="panel stack padded">
           <h2>Mon compte</h2>
           {shop.demo ? (
@@ -194,6 +131,7 @@ function SettingsPage({ data, finish, open, logout }) {
             </>
           )}
         </section>
+        {!shop.demo && <Security />}
         <section className="panel stack padded">
           <h2>Cartes mobiles</h2>
           <div className="row">
@@ -269,10 +207,40 @@ function Workspace({ data, refresh }) {
     [toast, say] = useState("");
   const open = (type, id) => {
     toggle(false);
+    if (type === "register" || type === "login") {
+      location.assign(type === "register" ? "/inscription" : "/connexion");
+      return;
+    }
     if (type === "scan") refresh();
+    if (type === "edit" && !id && cards.length && !data.billing.pro) {
+      nav("settings");
+      say("La création de plusieurs cartes nécessite la formule Pro.");
+      return;
+    }
     show({ type, id });
   };
   const close = () => show(null);
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (!params.size) return;
+    history.replaceState(null, "", location.pathname + location.hash);
+    const preset = data.templates.metiers.find(
+      (t) => t.slug === params.get("modele"),
+    );
+    const campaign = data.templates.campaigns.find(
+      (t) => t.slug === params.get("campagne"),
+    );
+    if (params.get("offre") === "pro" && data.billing.enabled) nav("settings");
+    else if (campaign)
+      show({ type: cards.length ? "campaign" : "edit", campaign });
+    else if (preset || params.has("creer")) {
+      if (cards.length && !data.billing.pro) open("edit");
+      else show({ type: "edit", preset });
+    }
+  }, []);
+  useEffect(() => {
+    document.title = pages[page][0] + " | CardApp";
+  }, [page]);
   function nav(p) {
     go(p);
     toggle(false);
@@ -339,8 +307,14 @@ function Workspace({ data, refresh }) {
       )}
       <aside>
         <div className="row brandrow">
-          <Brand />
-          <IconButton title="Fermer" icon={X} onClick={() => toggle(false)} />
+          <a href="/" aria-label="Accueil CardApp">
+            <Brand />
+          </a>
+          <IconButton
+            title="Fermer le menu"
+            icon={X}
+            onClick={() => toggle(false)}
+          />
         </div>
         <button className="shop" onClick={() => open("account")}>
           <span className="shopicon">
@@ -354,6 +328,11 @@ function Workspace({ data, refresh }) {
         </button>
         <nav>{Object.keys(pages).slice(0, 5).map(item)}</nav>
         <nav className="bottomnav">
+          {!!shop.demo && (
+            <a className="demo-link" href="/inscription">
+              Créer mon espace <UserRoundPlus size={18} />
+            </a>
+          )}
           {item("settings")}
           {item("help")}
         </nav>
@@ -373,15 +352,25 @@ function Workspace({ data, refresh }) {
       <main className="main">
         <div className="mobile-top">
           <IconButton title="Menu" icon={Menu} onClick={() => toggle(true)} />
-          <Brand />
+          <a href="/" aria-label="Accueil CardApp">
+            <Brand />
+          </a>
           <button onClick={() => open("account")}>
             <Avatar name={shop.owner} />
           </button>
         </div>
         <header className="row pagehead">
-          <h1>{pages[page][0]}</h1>
+          <h1>
+            {page === "home" ? (
+              <>
+                Bonjour, <em>{shop.owner.split(" ")[0]}.</em>
+              </>
+            ) : (
+              pages[page][0]
+            )}
+          </h1>
           <div className="inline head-actions">
-            {page === "home" && (
+            {page === "home" && cards.length > 0 && (
               <Select
                 icon={CalendarDays}
                 value={days}
@@ -394,11 +383,12 @@ function Workspace({ data, refresh }) {
                 ]}
               />
             )}
-            {["home", "activity", "clients"].includes(page) && (
-              <Button icon={ScanLine} onClick={() => open("scan")}>
-                Scanner<span className="scan-extra"> une carte</span>
-              </Button>
-            )}
+            {["home", "activity", "clients"].includes(page) &&
+              cards.length > 0 && (
+                <Button icon={ScanLine} onClick={() => open("scan")}>
+                  Scanner<span className="scan-extra"> une carte</span>
+                </Button>
+              )}
             {page === "cards" && (
               <Button icon={Plus} onClick={() => open("edit")}>
                 Créer une carte
@@ -420,7 +410,12 @@ function Workspace({ data, refresh }) {
           (cards.length ? (
             <div className="card-grid">
               {cards.map((c) => (
-                <CardBox key={c.id} card={c} open={open} />
+                <CardBox
+                  key={c.id}
+                  card={c}
+                  open={open}
+                  canEnroll={data.billing.pro || c.id === cards.at(-1).id}
+                />
               ))}
             </div>
           ) : (
@@ -478,6 +473,13 @@ function Workspace({ data, refresh }) {
                     ? "Publiez une offre temporaire sur les cartes web de vos clients."
                     : "Créez une carte pour publier une offre."}
                 </p>
+                {cards.length ? (
+                  <a className="textbtn" href="/campagnes">
+                    Découvrir les 20 modèles
+                  </a>
+                ) : (
+                  <Button onClick={() => open("edit")}>Créer ma carte</Button>
+                )}
               </Empty>
             </div>
           ))}
@@ -509,14 +511,24 @@ function Workspace({ data, refresh }) {
           </div>
         </Modal>
       )}
-      {["login", "register"].includes(modal?.type) && (
-        <Auth signup={modal.type === "register"} {...props} />
+      {modal?.type === "edit" && (
+        <Editor
+          {...props}
+          card={card}
+          preset={modal.preset}
+          campaign={modal.campaign}
+        />
       )}
-      {modal?.type === "edit" && <Editor {...props} card={card} />}
       {modal?.type === "share" && card && <Share {...props} card={card} />}
       {modal?.type === "scan" && <Scanner {...props} />}
       {modal?.type === "member" && m && <Member {...props} member={m} />}
-      {modal?.type === "campaign" && <Campaign {...props} />}
+      {modal?.type === "campaign" && (
+        <Campaign
+          {...props}
+          preset={modal.campaign}
+          createdCard={modal.createdCard}
+        />
+      )}
       {toast && (
         <div role="status" className="toast">
           <Check size={18} />
@@ -527,11 +539,24 @@ function Workspace({ data, refresh }) {
   );
 }
 function Merchant() {
+  const [catalogue] = useState(() =>
+    fetch("/modeles.json")
+      .then((r) => r.json())
+      .catch(() => null),
+  );
+  const demo = location.pathname === "/demo";
   const [data, set] = useState(null),
     [error, fail] = useState("");
   async function refresh() {
     try {
       const result = await api("dashboard");
+      if (Boolean(result.shop.demo) !== demo) {
+        location.replace(demo ? "/app" : "/connexion" + location.search);
+        return;
+      }
+      result.templates = await catalogue;
+      if (!result.templates)
+        throw Error("Modèles indisponibles. Rechargez la page.");
       const recent = new Map();
       for (const e of result.events)
         if (e.type === "visit" && !recent.has(e.member))
@@ -541,6 +566,10 @@ function Merchant() {
       set(result);
       fail("");
     } catch (e) {
+      if (e.status === 401 && !demo) {
+        location.replace("/connexion" + location.search);
+        return;
+      }
       fail(
         e.status === 401
           ? "Session expirée. Autorisez les cookies et rechargez la page."
@@ -549,9 +578,11 @@ function Merchant() {
     }
   }
   useEffect(() => {
-    api("demo", "POST")
-      .then(refresh)
-      .catch((e) => fail(e.message));
+    if (demo)
+      api("demo", "POST")
+        .then(refresh)
+        .catch((e) => fail(e.message));
+    else refresh();
   }, []);
   if (error)
     return (
@@ -570,6 +601,8 @@ const route = location.pathname.match(/^\/(rejoindre|carte)\/([\w-]+)$/);
 createRoot(document.getElementById("root")).render(
   route ? (
     <Customer join={route[1] === "rejoindre"} id={route[2]} />
+  ) : authRoutes[location.pathname] ? (
+    <Auth action={authRoutes[location.pathname]} />
   ) : (
     <Merchant />
   ),

@@ -109,16 +109,20 @@ export function IconButton({ icon: Icon, title, ...rest }) {
     </button>
   );
 }
-export function CopyLink({ url }) {
+export function CopyLink({ url, code = false }) {
   const [ok, set] = useState(false);
   return (
     <div className="copy">
-      <input
-        aria-label="Lien à copier"
-        readOnly
-        value={url}
-        onFocus={(e) => e.target.select()}
-      />
+      {code ? (
+        <code tabIndex={0}>{url}</code>
+      ) : (
+        <input
+          aria-label="Lien à copier"
+          readOnly
+          value={url}
+          onFocus={(e) => e.target.select()}
+        />
+      )}
       <Button
         icon={ok ? Check : Copy}
         onClick={async (e) => {
@@ -126,7 +130,8 @@ export function CopyLink({ url }) {
           try {
             await navigator.clipboard.writeText(url);
           } catch {
-            input.select();
+            if (code) window.getSelection().selectAllChildren(input);
+            else input.select();
             if (!document.execCommand("copy")) return;
           }
           set(true);
@@ -201,7 +206,6 @@ export function Pass({ card: c, balance = 0, sample = false }) {
   const amount = Math.min(b, c.goal);
   return (
     <div className="pass" style={{ "--tone": c.color }}>
-      <div className="waves" />
       <div className="pass-top">
         <div className="card-title">
           {c.logo && <img src={c.logo} alt="" />}
