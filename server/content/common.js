@@ -1,7 +1,7 @@
 export const faq = [
   [
     "Mon client doit-il installer une application ?",
-    "Non. Il scanne votre affiche avec son téléphone, choisit un prénom ou un pseudo et ajoute le lien à ses favoris. Il peut aussi retrouver sa carte en scannant à nouveau l’affiche depuis le même navigateur si le stockage local est disponible.",
+    "Non. Il scanne votre affiche avec son téléphone, choisit un prénom ou un pseudo et ajoute le lien à ses favoris. Il peut aussi retrouver sa carte en scannant à nouveau l’affiche depuis le même navigateur s’il a choisi de la mémoriser sur son appareil.",
   ],
   [
     "De quel matériel ai-je besoin au comptoir ?",

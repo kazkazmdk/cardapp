@@ -1,3 +1,11 @@
+import {
+  observatoryPreview,
+  addObservatory,
+  comparison,
+  observatoryCsv,
+  relatedSector,
+} from "./observatoire.js";
+import { publicOrigin } from "./config.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -52,6 +60,7 @@ const sectors = metiers
   .map((m) => [m.label, "/metiers/" + m.slug])
   .concat([["Tous les métiers", "/metiers"]]);
 const resources = [
+  ["Observatoire local", "/observatoire"],
   ["Guides pratiques", "/guides"],
   ["Calculateurs", "/outils"],
   ["Centre d’aide", "/aide"],
@@ -143,7 +152,7 @@ const home = `<section class="wrap hero">
   )
   .join(
     "",
-  )}</div>${cta("Essayer le parcours", "/demo")}</section></div>${faqBlock}${callout}`;
+  )}</div>${cta("Essayer le parcours", "/demo")}</section></div>${observatoryPreview()}${faqBlock}${callout}`;
 const head = (tag, title, desc) =>
   `<section class="pagehead"><span class="over">${tag}</span><h1>${title}</h1><p>${desc}</p></section>`;
 const more = (label, path) =>
@@ -199,7 +208,7 @@ function article(base, name, x, others) {
   const lead = `<div class="wrap story"><nav aria-label="Fil d’Ariane"><a href="/">Accueil</a> / <a href="/${base}">${name}</a></nav><h1>${x.title}</h1><div class="story-grid"><article>`;
   let main, aside;
   if (base === "metiers") {
-    main = `<p class="lead">${x.intro}</p>${section("Au comptoir", x.routine)}${section("Bien régler l’offre", x.conseil)}${section("Le piège à éviter", x.erreur)}${section(x.question, x.reponse)}${more("Calculer le coût des cadeaux", "/outils/budget-cadeaux")}`;
+    main = `<p class="lead">${x.intro}</p>${section("Au comptoir", x.routine)}${section("Bien régler l’offre", x.conseil)}${section("Le piège à éviter", x.erreur)}${section(x.question, x.reponse)}${more("Calculer le coût des cadeaux", "/outils/budget-cadeaux")}${relatedSector(x.slug)}`;
     aside = `${visualCard(x.label, x.symbol, shades[x.symbol], x.goal, x.reward)}<p>Modèle à personnaliser avec votre nom et vos couleurs.</p>${cta("Utiliser ce modèle", "/inscription?modele=" + x.slug)}`;
   } else if (base === "guides") {
     main = `<p class="lead">${x.intro}</p>${x.sections.map(([t, p]) => section(t, p)).join("")}<blockquote>${x.exemple}</blockquote>${section(x.question, x.reponse)}`;
@@ -220,12 +229,13 @@ function article(base, name, x, others) {
 }
 const privacy = `<div class="wrap story"><h1>Vos données dans CardApp</h1><article>
 ${section("Carte de fidélité", "Un prénom ou un pseudo est nécessaire. L’e-mail est facultatif. Le commerce accède à votre fiche, à votre code, au solde et à l’historique des opérations. Il peut exporter les informations de ses membres. Les campagnes apparaissent sur la carte web, sans envoi publicitaire par e-mail.")}
-${section("Lien et suppression", "Votre lien personnel donne accès à la carte. Gardez-le privé. Le navigateur peut le conserver pour le retrouver depuis l’affiche du magasin. Le bouton de suppression de votre carte efface la fiche et ses opérations dans CardApp. Pour les données déjà exportées ou une correction, contactez le commerce auprès duquel vous vous êtes inscrit.")}
+${section("Lien et suppression", "Votre lien personnel donne accès à la carte. Gardez-le privé. Si vous activez la mémorisation, le navigateur conserve un identifiant privé pour retrouver votre carte depuis l’affiche du magasin. Pour le retirer, ouvrez « Conserver ma carte » puis « Oublier sur cet appareil ». Pensez aussi aux favoris et à l’historique sur un appareil partagé. Le bouton de suppression de votre carte efface la fiche et ses opérations dans CardApp. Pour les données déjà exportées ou une correction, contactez le commerce auprès duquel vous vous êtes inscrit.")}
 ${section("Sessions", "Le cookie du commerçant conserve sa connexion pendant 30 jours ou jusqu’à la déconnexion. Les démos utilisent une session de 24 heures. Les comptes et cartes persistent jusqu’à leur suppression. Les images du scanner sont traitées sur votre appareil.")}
 ${section("Services facultatifs", "Le choix d’un portefeuille mobile transmet les informations du pass à son opérateur. Si le paiement en ligne est activé, Stripe traite les informations de facturation lors de la souscription. La suppression de la carte web ne supprime pas sa copie sur votre appareil.")}
 </article></div>`;
 const pages = new Map();
 function add(path, title, description, html, topic, group) {
+  if (pages.has(path)) throw Error("Adresse publique dupliquée " + path);
   pages.set(path, { title, description, html, topic, group });
 }
 add(
@@ -271,6 +281,7 @@ for (const [base, name, heading, description, items] of collection) {
     );
   });
 }
+addObservatory(add);
 export const publicPaths = Array.from(pages.keys());
 const authPaths = [
   "/app",
@@ -280,11 +291,11 @@ const authPaths = [
   "/recuperation",
 ];
 function origin(req) {
-  if (process.env.PUBLIC_URL) return new URL(process.env.PUBLIC_URL).origin;
+  if (publicOrigin) return publicOrigin;
   const host = req.get("host");
-  return /^[a-z0-9.-]+(:\d+)?$/i.test(host)
-    ? req.protocol + "://" + host
-    : "http://localhost:3000";
+  if (/^(localhost|127[.]0[.]0[.]1|\[::1\])(:[0-9]{1,5})?$/i.test(host))
+    return req.protocol + "://" + host;
+  return "http://localhost:" + req.socket.localPort;
 }
 function render(req, res, page, indexable) {
   const root = origin(req),
@@ -325,14 +336,45 @@ function render(req, res, page, indexable) {
         author: { "@type": "Organization", name: "CardApp" },
       });
   }
+  if (req.path === "/observatoire")
+    schema.push({
+      "@context": "https://schema.org",
+      "@type": "Dataset",
+      name: title,
+      description,
+      url: canonical,
+      inLanguage: "fr-FR",
+      creator: { "@type": "Organization", name: "CardApp" },
+      license: "https://www.etalab.gouv.fr/licence-ouverte-open-licence/",
+      isBasedOn:
+        "https://github.com/TheMarcoser/france-location-model/blob/8a47a425b560028b2362971ff31d25777f1a4eff/data/raw/SOURCES.md",
+      distribution: {
+        "@type": "DataDownload",
+        encodingFormat: "text/csv",
+        contentUrl: root + "/observatoire/donnees.csv",
+      },
+    });
   const safe = esc(title) + " | CardApp";
   return res
     .type("html")
     .send(
-      `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${safe}</title><meta name="description" content="${esc(description)}"><meta name="robots" content="${indexable ? "index,follow" : "noindex"}"><link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}"><meta property="og:locale" content="fr_FR"><meta property="og:type" content="${group?.base === "guides" ? "article" : "website"}"><meta property="og:title" content="${safe}"><meta property="og:description" content="${esc(description)}"><meta property="og:image" content="${root}/maison-moka.webp"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="/mark.svg"><link rel="preload" href="/fonts/dm.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/instrument.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/site.css"><script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script><script defer src="/site.js"></script></head><body id="haut">${header}<main>${html}</main>${footer}</body></html>`,
+      `<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${safe}</title><meta name="description" content="${esc(description)}"><meta name="robots" content="${indexable ? "index,follow" : "noindex"}"><link rel="canonical" href="${canonical}"><meta property="og:url" content="${canonical}"><meta property="og:locale" content="fr_FR"><meta property="og:type" content="${group?.base === "guides" ? "article" : "website"}"><meta property="og:title" content="${safe}"><meta property="og:description" content="${esc(description)}"><meta property="og:image" content="${root}/maison-moka.webp"><meta name="twitter:card" content="summary_large_image"><link rel="icon" href="/mark.svg"><link rel="preload" href="/fonts/dm.woff2" as="font" type="font/woff2" crossorigin><link rel="preload" href="/fonts/instrument.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/site.css">${req.path.startsWith("/observatoire") ? '<link rel="stylesheet" href="/observatoire.css">' : ""}<script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script><script defer src="/site.js"></script></head><body id="haut">${header}<main>${html}</main>${footer}</body></html>`,
     );
 }
+const csv = observatoryCsv();
 export function attachSite(app) {
+  app.get("/observatoire/donnees.csv", (req, res) =>
+    res
+      .set("X-Robots-Tag", "noindex")
+      .attachment("cardapp-observatoire-2026.csv")
+      .type("text/csv")
+      .send(csv),
+  );
+  app.get("/observatoire/comparer", (req, res, next) => {
+    if (!Object.keys(req.query).length) return next();
+    const page = pages.get("/observatoire/comparer");
+    return render(req, res, { ...page, html: comparison(req.query) }, false);
+  });
   app.get("/robots.txt", (req, res) =>
     res.type("text").send(`User-agent: *
 Allow: /
@@ -390,7 +432,10 @@ Sitemap: ${origin(req)}/sitemap.xml
       authPaths.includes(path) ||
       /^\/(carte|rejoindre)\/[\w-]+$/.test(path)
     ) {
-      res.set("X-Robots-Tag", "noindex, nofollow");
+      res.set({
+        "X-Robots-Tag": "noindex, nofollow",
+        "Cache-Control": "private, no-store",
+      });
       return next();
     }
     if (

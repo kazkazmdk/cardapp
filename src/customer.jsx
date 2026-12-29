@@ -16,6 +16,7 @@ import {
 } from "./ui";
 function Join({ card }) {
   const { run, error, busy } = useTask();
+  const [remember, setRemember] = useState(false);
   const [saved, setSaved] = useState(null);
   useEffect(() => {
     let key;
@@ -35,11 +36,15 @@ function Join({ card }) {
     const form = Object.fromEntries(new FormData(e.target));
     run(async () => {
       const result = await api("join/" + card.id, "POST", form);
-      try {
-        localStorage.setItem("member-" + card.id, result.id);
-      } finally {
-        location.replace("/carte/" + result.id);
+      if (remember) {
+        try {
+          localStorage.setItem("member-" + card.id, result.id);
+        } catch {
+          location.replace("/carte/" + result.id + "#sauvegarde");
+          return;
+        }
       }
+      location.replace("/carte/" + result.id);
     });
   }
   return (
@@ -81,6 +86,14 @@ function Join({ card }) {
               placeholder="Pour retrouver votre carte"
             />
           </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={remember}
+              onChange={(e) => setRemember(e.target.checked)}
+            />
+            Mémoriser la carte sur mon appareil personnel
+          </label>
           <small>
             {card.business} utilise ces informations pour gérer votre fidélité.
             Vous pourrez effacer votre carte et son historique à tout moment.{" "}
@@ -101,6 +114,29 @@ function Personal({ data }) {
   const { member: m, card: c, campaigns, events, wallets } = data;
   const { run, error, busy } = useTask();
   const ready = m.balance >= c.goal;
+  const [remembered, setRemembered] = useState(() => {
+    try {
+      return localStorage.getItem("member-" + c.id) === m.id;
+    } catch {
+      return false;
+    }
+  });
+  const [storageError, setStorageError] = useState(
+    location.hash === "#sauvegarde",
+  );
+  function toggleStorage() {
+    try {
+      const k = "member-" + c.id;
+      if (!remembered) localStorage.setItem(k, m.id);
+      else if (localStorage.getItem(k) === m.id) localStorage.removeItem(k);
+      setRemembered(!remembered);
+      setStorageError(false);
+      if (location.hash === "#sauvegarde")
+        history.replaceState(null, "", location.pathname);
+    } catch {
+      setStorageError(true);
+    }
+  }
   return (
     <>
       <div className="row">
@@ -132,6 +168,12 @@ function Personal({ data }) {
               </a>
             ),
         )}
+        {storageError && (
+          <p role="status">
+            Stockage indisponible sur cet appareil. Conservez votre lien dans
+            vos favoris.
+          </p>
+        )}
         <details>
           <summary>Conserver ma carte sur ce téléphone</summary>
           <p>
@@ -139,7 +181,16 @@ function Personal({ data }) {
             navigateur puis « Sur l’écran d’accueil ». Conservez une copie
             privée du lien, qui donne accès à votre carte.
           </p>
-          <CopyLink url={location.href} />
+          <CopyLink url={location.origin + location.pathname} />
+          <p>
+            La mémorisation permet de retrouver la carte en scannant l’affiche
+            depuis ce navigateur. Évitez les appareils partagés.
+          </p>
+          <Button variant="light" onClick={toggleStorage}>
+            {remembered
+              ? "Oublier sur cet appareil"
+              : "Mémoriser sur cet appareil"}
+          </Button>
         </details>
       </div>
       {campaigns.map((x) => (
@@ -191,7 +242,8 @@ function Personal({ data }) {
             run(async () => {
               await api("member/" + m.id, "DELETE");
               try {
-                localStorage.removeItem("member-" + c.id);
+                if (localStorage.getItem("member-" + c.id) === m.id)
+                  localStorage.removeItem("member-" + c.id);
               } finally {
                 location.replace("/rejoindre/" + c.id);
               }

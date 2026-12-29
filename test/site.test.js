@@ -21,18 +21,19 @@ async function site(t) {
   };
 }
 
-test("100 pages publiques, accessibles depuis l’accueil, indexables et cohérentes avec le sitemap", async (t) => {
+test("500 pages publiques, accessibles depuis l’accueil, indexables et cohérentes avec le sitemap", async (t) => {
   const { request, canonical } = await site(t);
   const sitemap = await (await request("/sitemap.xml")).text();
   const robots = await (await request("/robots.txt")).text();
   assert.ok(robots.includes("Sitemap: " + canonical + "/sitemap.xml"));
-  assert.equal(publicPaths.length, 100);
+  assert.equal(publicPaths.length, 500);
   assert.deepEqual(
     Array.from(sitemap.matchAll(/<loc>(.*?)<\/loc>/g), (m) => m[1]),
     publicPaths.map((path) => canonical + path),
   );
   const links = new Set(["/"]),
     assets = new Set(),
+    headings = new Set(),
     titles = new Set(),
     descriptions = new Set();
   for (const path of links) {
@@ -46,7 +47,14 @@ test("100 pages publiques, accessibles depuis l’accueil, indexables et cohére
       path,
     );
     assert.equal(html.match(/<h1>/g)?.length, 1, path);
-    assert.doesNotMatch(html, /\b(undefined|NaN)\b/);
+    const heading = html
+      .match(/<h1>(.*?)<\/h1>/s)[1]
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    assert.ok(!headings.has(heading), path + " titre H1");
+    headings.add(heading);
+    assert.doesNotMatch(html, /\b(undefined|NaN|Infinity)\b/);
     const title = html.match(/<title>(.+?)<\/title>/)[1];
     const desc = html.match(/<meta name="description" content="(.+?)">/)[1];
     assert.ok(!titles.has(title) && title.length > 10, path + " titre");
@@ -89,6 +97,7 @@ test("Les pages non publiques et les erreurs sont exclues de l’index", async (
     const res = await request(path);
     assert.equal(await res.text(), "SPA");
     assert.match(res.headers.get("x-robots-tag"), /noindex/);
+    assert.match(res.headers.get("cache-control"), /no-store/);
     assert.ok(!publicPaths.includes(path));
   }
   const bad = await request("/route-inconnue");
@@ -128,4 +137,24 @@ test("Les modèles de carte et d’offre sont utilisables dans les formulaires",
       ),
     );
   }
+});
+
+test("Le comparateur personnalisé n’ajoute aucune variante au sitemap", async (t) => {
+  const { request, canonical } = await site(t);
+  const html = await (
+    await request("/observatoire/comparer?gauche=31555&droite=06088")
+  ).text();
+  assert.match(html, /content="noindex"/);
+  assert.ok(
+    html.includes(
+      'rel="canonical" href="' + canonical + '/observatoire/comparer"',
+    ),
+  );
+  const file = await request("/observatoire/donnees.csv");
+  assert.match(file.headers.get("content-type"), /text\/csv/);
+  assert.match(file.headers.get("x-robots-tag"), /noindex/);
+  assert.equal(
+    publicPaths.filter((p) => p.startsWith("/observatoire")).length,
+    400,
+  );
 });

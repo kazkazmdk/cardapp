@@ -118,3 +118,42 @@ fetch("/api/session")
     }
   })
   .catch(() => {});
+
+const searchArea = $("#obs-search");
+if (searchArea) {
+  const key = (s) =>
+    clean(s)
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  const directory = Array.from(all(".obs-dep"), (section) => ({
+    section,
+    text: key(section.querySelector("h3").textContent),
+    towns: Array.from(section.querySelectorAll("div a"), (link) => ({
+      link,
+      text: key(link.textContent),
+    })),
+  }));
+  function filterArea() {
+    const value = key(searchArea.value);
+    let count = 0,
+      places = 0;
+    for (const { section, text, towns } of directory) {
+      const entire = text.includes(value);
+      let visible = 0;
+      for (const town of towns) {
+        town.link.hidden = !(
+          entire || (town.text + " " + text).includes(value)
+        );
+        if (!town.link.hidden) visible++;
+      }
+      section.hidden = !entire && !visible;
+      if (!section.hidden) count++;
+      places += visible;
+    }
+    $("#obs-found").textContent = count
+      ? `${count} département${count > 1 ? "s" : ""} · ${places} commune${places > 1 ? "s" : ""}`
+      : "Aucune fiche correspondante. Essayez le département.";
+  }
+  searchArea.addEventListener("input", filterArea);
+  filterArea();
+}

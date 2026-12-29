@@ -1,3 +1,4 @@
+import { publicOrigin, secureOrigin } from "./config.js";
 import express from "express";
 import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
@@ -52,26 +53,54 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
         ? false
         : {
             directives: {
+              "base-uri": ["'none'"],
+              "object-src": ["'none'"],
+              "font-src": ["'self'"],
+              "style-src": ["'self'", "'unsafe-inline'"],
+              "form-action": ["'self'"],
               "connect-src": ["'self'"],
               "frame-ancestors": ["'none'"],
               "script-src": ["'self'"],
               "upgrade-insecure-requests": null,
             },
           },
-      strictTransportSecurity: false,
+      strictTransportSecurity:
+        secureOrigin && !dev
+          ? { maxAge: 31536000, includeSubDomains: false }
+          : false,
     }),
   );
+  app.use((req, res, next) => {
+    res.set(
+      "Permissions-Policy",
+      "camera=(self), microphone=(), geolocation=()",
+    );
+    next();
+  });
+  // This includes request parsing failures and signed provider responses.
+  app.use("/api", (req, res, next) => {
+    res.set({
+      "Cache-Control": "private, no-store",
+      "X-Robots-Tag": "noindex, nofollow",
+    });
+    next();
+  });
   const payments = billing({ db, get, run, fail }, provider);
   payments.webhook(app);
-  app.use("/api", express.json({ limit: "220kb" }), (req, res, next) => {
-    res.set("Cache-Control", "private, no-store");
+  app.use("/api", (req, res, next) => {
+    const source = req.get("origin");
+    const site = req.get("sec-fetch-site");
     if (
-      req.method !== "GET" &&
-      (!req.is("application/json") || req.get("x-cardapp") !== "1")
+      !["GET", "HEAD"].includes(req.method) &&
+      ((site && site !== "same-origin" && site !== "none") ||
+        (publicOrigin && source && source !== publicOrigin) ||
+        !req.is("application/json") ||
+        req.get("x-cardapp") !== "1")
     )
       return fail(403, "Requête refusée.");
     next();
   });
+  app.use("/api", express.json({ limit: "220kb" }));
   const limit = (n) =>
     rateLimit({
       windowMs: 60000,
@@ -92,6 +121,32 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
       ) || missing()
     );
   }
+  // Only display fields cross the boundary to a customer device.
+  function displayCard({
+    id,
+    title,
+    reward,
+    goal,
+    kind,
+    color,
+    symbol,
+    logo,
+    business,
+    demo,
+  }) {
+    return {
+      id,
+      title,
+      reward,
+      goal,
+      kind,
+      color,
+      symbol,
+      logo,
+      business,
+      demo,
+    };
+  }
   function member(key) {
     return (
       get(
@@ -104,7 +159,7 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
     const card = publicCard(req.params.card);
     if (!card.active || !payments.canJoin(card))
       fail(410, "Les inscriptions sont suspendues.");
-    res.json(card);
+    res.json(displayCard(card));
   });
   app.post("/api/join/:card", limit(60), (req, res) => {
     const card = publicCard(req.params.card);
@@ -137,18 +192,29 @@ export function createApp(file = "data/cardapp.sqlite", dev = false, provider) {
         m.id,
       ).time || m.joined;
     res.json({
-      member: m,
-      card,
+      member: { id: m.id, code: m.code, name: m.name, balance: m.balance },
+      card: {
+        ...displayCard(card),
+        booking: card.booking,
+        review: card.review,
+      },
       wallets: walletAccess(card.demo),
       campaigns: all(
         "SELECT * FROM campaigns WHERE card=? AND until>? ORDER BY created DESC",
         m.card,
         Date.now(),
-      ).filter(
-        (c) =>
-          !c.inactive ||
-          (allowTargeted && Date.now() - last >= c.inactive * day),
-      ),
+      )
+        .filter(
+          (c) =>
+            !c.inactive ||
+            (allowTargeted && Date.now() - last >= c.inactive * day),
+        )
+        .map(({ id, title, message, until }) => ({
+          id,
+          title,
+          message,
+          until,
+        })),
       events: all(
         "SELECT type,amount,time FROM events WHERE member=? ORDER BY time DESC,id DESC LIMIT 10",
         m.id,

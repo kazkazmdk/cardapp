@@ -311,3 +311,12 @@
     color: var(--tone);
   }
 }
+
+.customer .check input {
+  flex-shrink: 0;
+}
+.customer-form details .btn.light {
+  white-space: normal;
+  height: auto;
+  min-height: 44px;
+}

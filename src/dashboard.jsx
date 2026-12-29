@@ -1,3 +1,4 @@
+import { csvCell } from "./csv";
 import React, { useState, useId } from "react";
 import {
   Users,
@@ -286,11 +287,6 @@ function Table({ rows, clients = false, open, cards, people }) {
   );
 }
 function exportCSV(members, cards) {
-  const clean = (v) =>
-    '"' +
-    (/^[=+@\-\t\r]/.test(String(v)) ? "'" : "") +
-    String(v).replaceAll('"', '""') +
-    '"';
   const data = [
     [
       "Nom",
@@ -313,7 +309,7 @@ function exportCSV(members, cards) {
   ];
   const url = URL.createObjectURL(
     new Blob(
-      ["\ufeff" + data.map((row) => row.map(clean).join(";")).join("\r\n")],
+      ["\ufeff" + data.map((row) => row.map(csvCell).join(";")).join("\r\n")],
       { type: "text/csv;charset=utf-8" },
     ),
   );

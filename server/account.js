@@ -1,3 +1,4 @@
+import { secureOrigin } from "./config.js";
 import { randomBytes, scrypt, timingSafeEqual, createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { z } from "zod";
@@ -19,7 +20,7 @@ const businessField = z.string().trim().min(1).max(56);
 const cookie = {
   httpOnly: true,
   sameSite: "lax",
-  secure: process.env.PUBLIC_URL?.startsWith("https://") || false,
+  secure: secureOrigin,
 };
 
 // Versioned encoding permits accounts created before the cost increase to log in.
